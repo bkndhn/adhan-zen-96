@@ -4,7 +4,9 @@ import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { StatusBar } from 'expo-status-bar';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { Text, ActivityIndicator, View, Animated } from 'react-native';
+import { Text, ActivityIndicator, View, Animated, Alert, Platform, AppState } from 'react-native';
+import * as Linking from 'expo-linking';
+import * as Notifications from 'expo-notifications';
 
 import { registerBackgroundSync } from './src/native/backgroundSync';
 import { requestNotificationPermission, schedulePrayerNotifications, showPersistentNotification } from './src/native/notifications';
@@ -180,6 +182,46 @@ const MainApp = () => {
         requestNotificationPermission().catch(console.error);
       }
     });
+  }, []);
+
+  // DND access prompt — check on every app open
+  useEffect(() => {
+    const checkDndAccess = async () => {
+      try {
+        const dndEnabled = await AsyncStorage.getItem('dndEnabled');
+        if (dndEnabled !== 'true') return; // User hasn't enabled DND feature
+
+        const { status } = await Notifications.getPermissionsAsync();
+        if (status !== 'granted') {
+          Alert.alert(
+            '🔇 DND Access Required',
+            'Adhan Zen needs notification access to manage Do Not Disturb mode during prayers. Please enable it in your device settings.',
+            [
+              {
+                text: 'Open Settings', onPress: () => {
+                  if (Platform.OS === 'android') {
+                    Linking.openSettings();
+                  } else {
+                    Linking.openURL('app-settings:');
+                  }
+                }
+              },
+              { text: 'Later', style: 'cancel' },
+            ],
+            { cancelable: true }
+          );
+        }
+      } catch { }
+    };
+
+    // Check on mount
+    checkDndAccess();
+
+    // Check when app returns to foreground
+    const sub = AppState.addEventListener('change', (state) => {
+      if (state === 'active') checkDndAccess();
+    });
+    return () => sub.remove();
   }, []);
 
   if (isOnboarded === null) {

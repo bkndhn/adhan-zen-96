@@ -65,10 +65,20 @@ TaskManager.defineTask(BACKGROUND_FETCH_TASK, async () => {
         const mosqueName = await AsyncStorage.getItem(SELECTED_MOSQUE_NAME_KEY) || 'Your Mosque';
         const now = new Date();
 
-        // Fetch today's prayer times
-        const data = await fetchPrayerTimesForDate(locationId, now);
+        // Fetch today's prayer times (with offline fallback)
+        let data = await fetchPrayerTimesForDate(locationId, now);
         if (!data) {
-            console.log('⚠️ No prayer times found for background sync');
+            // Offline fallback: load from cache
+            try {
+                const cached = await AsyncStorage.getItem(`prayer_cache_${locationId}`);
+                if (cached) {
+                    data = JSON.parse(cached);
+                    console.log('📦 Using cached prayer times (offline mode)');
+                }
+            } catch { }
+        }
+        if (!data) {
+            console.log('⚠️ No prayer times found for background sync (online or cache)');
             return BackgroundFetch.BackgroundFetchResult.NoData;
         }
 

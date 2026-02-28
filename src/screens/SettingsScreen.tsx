@@ -3,7 +3,7 @@ import { View, Text, StyleSheet, ScrollView, TouchableOpacity, Switch, Alert } f
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useLanguage } from '../i18n/LanguageContext';
 import { LANGUAGE_LABELS, type Language } from '../i18n/translations';
-import { setNotificationsEnabled as updateNotifEnabled, isNotificationsEnabled, getTonePreferences, setTonePreference, setCustomToneUri, playTonePreview } from '../native/notifications';
+import { setNotificationsEnabled as updateNotifEnabled, isNotificationsEnabled, getTonePreferences, setTonePreference, setCustomToneUri, playTonePreview, playBundledTonePreview, playDefaultTonePreview, stopTonePreview } from '../native/notifications';
 import { useHijriDate } from '../hooks/useHijriDate';
 import { useTheme } from '../theme/ThemeContext';
 import * as DocumentPicker from 'expo-document-picker';
@@ -276,18 +276,28 @@ export const SettingsScreen = ({ onOpenAdmin, onOpenSuperAdmin }: SettingsScreen
                         <View style={{ paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: '#f3f4f6' }}>
                             <Text style={[styles.settingLabel, { marginBottom: 8 }]}>🔊 Adhan Tone</Text>
                             <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-                                <TouchableOpacity
-                                    style={[styles.toneOption, adhanTone === 'custom' && styles.toneOptionActive]}
-                                    onPress={() => handleToneToggle('adhan', 'custom')}
-                                >
-                                    <Text style={[styles.toneOptionText, adhanTone === 'custom' && styles.toneOptionTextActive]}>🕌 App Default</Text>
-                                </TouchableOpacity>
-                                <TouchableOpacity
-                                    style={[styles.toneOption, adhanTone === 'default' && styles.toneOptionActive]}
-                                    onPress={() => handleToneToggle('adhan', 'default')}
-                                >
-                                    <Text style={[styles.toneOptionText, adhanTone === 'default' && styles.toneOptionTextActive]}>📱 Device Default</Text>
-                                </TouchableOpacity>
+                                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+                                    <TouchableOpacity
+                                        style={[styles.toneOption, adhanTone === 'custom' && styles.toneOptionActive]}
+                                        onPress={() => handleToneToggle('adhan', 'custom')}
+                                    >
+                                        <Text style={[styles.toneOptionText, adhanTone === 'custom' && styles.toneOptionTextActive]}>🕌 App Default</Text>
+                                    </TouchableOpacity>
+                                    <TouchableOpacity onPress={() => playBundledTonePreview('adhan')} style={styles.previewBtn}>
+                                        <Text style={styles.previewBtnText}>▶</Text>
+                                    </TouchableOpacity>
+                                </View>
+                                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+                                    <TouchableOpacity
+                                        style={[styles.toneOption, adhanTone === 'default' && styles.toneOptionActive]}
+                                        onPress={() => handleToneToggle('adhan', 'default')}
+                                    >
+                                        <Text style={[styles.toneOptionText, adhanTone === 'default' && styles.toneOptionTextActive]}>📱 Device Default</Text>
+                                    </TouchableOpacity>
+                                    <TouchableOpacity onPress={() => playDefaultTonePreview()} style={styles.previewBtn}>
+                                        <Text style={styles.previewBtnText}>▶</Text>
+                                    </TouchableOpacity>
+                                </View>
                                 <TouchableOpacity
                                     style={[styles.toneOption, adhanTone === 'user' && styles.toneOptionActive]}
                                     onPress={() => pickCustomTone('adhan')}
@@ -314,18 +324,28 @@ export const SettingsScreen = ({ onOpenAdmin, onOpenSuperAdmin }: SettingsScreen
                         <View style={{ paddingVertical: 12 }}>
                             <Text style={[styles.settingLabel, { marginBottom: 8 }]}>🔔 Iqamah Tone</Text>
                             <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-                                <TouchableOpacity
-                                    style={[styles.toneOption, iqamahTone === 'custom' && styles.toneOptionActive]}
-                                    onPress={() => handleToneToggle('iqamah', 'custom')}
-                                >
-                                    <Text style={[styles.toneOptionText, iqamahTone === 'custom' && styles.toneOptionTextActive]}>🕌 App Default</Text>
-                                </TouchableOpacity>
-                                <TouchableOpacity
-                                    style={[styles.toneOption, iqamahTone === 'default' && styles.toneOptionActive]}
-                                    onPress={() => handleToneToggle('iqamah', 'default')}
-                                >
-                                    <Text style={[styles.toneOptionText, iqamahTone === 'default' && styles.toneOptionTextActive]}>📱 Device Default</Text>
-                                </TouchableOpacity>
+                                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+                                    <TouchableOpacity
+                                        style={[styles.toneOption, iqamahTone === 'custom' && styles.toneOptionActive]}
+                                        onPress={() => handleToneToggle('iqamah', 'custom')}
+                                    >
+                                        <Text style={[styles.toneOptionText, iqamahTone === 'custom' && styles.toneOptionTextActive]}>🕌 App Default</Text>
+                                    </TouchableOpacity>
+                                    <TouchableOpacity onPress={() => playBundledTonePreview('iqamah')} style={styles.previewBtn}>
+                                        <Text style={styles.previewBtnText}>▶</Text>
+                                    </TouchableOpacity>
+                                </View>
+                                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+                                    <TouchableOpacity
+                                        style={[styles.toneOption, iqamahTone === 'default' && styles.toneOptionActive]}
+                                        onPress={() => handleToneToggle('iqamah', 'default')}
+                                    >
+                                        <Text style={[styles.toneOptionText, iqamahTone === 'default' && styles.toneOptionTextActive]}>📱 Device Default</Text>
+                                    </TouchableOpacity>
+                                    <TouchableOpacity onPress={() => playDefaultTonePreview()} style={styles.previewBtn}>
+                                        <Text style={styles.previewBtnText}>▶</Text>
+                                    </TouchableOpacity>
+                                </View>
                                 <TouchableOpacity
                                     style={[styles.toneOption, iqamahTone === 'user' && styles.toneOptionActive]}
                                     onPress={() => pickCustomTone('iqamah')}

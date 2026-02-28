@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import {
     View, Text, StyleSheet, ScrollView, ActivityIndicator, RefreshControl,
-    TouchableOpacity, Modal, FlatList, Animated, Dimensions
+    TouchableOpacity, Modal, FlatList, Animated, Dimensions, AppState
 } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Location from 'expo-location';
@@ -11,6 +11,8 @@ import { useLocations } from '../hooks/useLocations';
 import { useLanguage } from '../i18n/LanguageContext';
 import { formatTime12h } from '../utils/formatTime';
 import { useQuranVerse } from '../hooks/useQuranVerse';
+import { showPersistentNotification, isNotificationsEnabled } from '../native/notifications';
+import { registerBackgroundSync, manualSync } from '../native/backgroundSync';
 import type { Prayer, ForbiddenTime } from '../types/prayer.types';
 
 interface HomeScreenProps {
@@ -91,6 +93,38 @@ export const HomeScreen = ({ selectedLocationId, onLocationSelect }: HomeScreenP
     const onRefresh = useCallback(async () => {
         setRefreshing(true); await refetch(); setRefreshing(false);
     }, [refetch]);
+
+    // Register background sync on mount + trigger manual sync
+    useEffect(() => {
+        registerBackgroundSync().catch(() => { });
+        manualSync().catch(() => { });
+    }, []);
+
+    // Re-sync when app returns to foreground
+    useEffect(() => {
+        const sub = AppState.addEventListener('change', (state) => {
+            if (state === 'active') {
+                manualSync().catch(() => { });
+            }
+        });
+        return () => sub.remove();
+    }, []);
+
+    // Persistent notification bar with countdown
+    useEffect(() => {
+        if (!nextPrayer || !mosqueName) return;
+        const updateSticky = async () => {
+            const enabled = await isNotificationsEnabled();
+            if (!enabled) return;
+            await showPersistentNotification(
+                { name: nextPrayer.name, time: nextPrayer.adhan, label: 'Next Prayer', countdown: timeUntilNext || undefined },
+                mosqueName
+            );
+        };
+        updateSticky();
+        const interval = setInterval(updateSticky, 60000); // Update every minute
+        return () => clearInterval(interval);
+    }, [nextPrayer, timeUntilNext, mosqueName]);
 
     const handleMosqueSelect = async (locationId: string, name: string) => {
         onLocationSelect?.(locationId); setMosqueName(name);

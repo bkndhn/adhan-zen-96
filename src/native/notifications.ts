@@ -167,20 +167,81 @@ export async function setCustomToneUri(type: 'adhan' | 'iqamah', uri: string, na
     }
 }
 
+// Active preview sound reference for stopping
+let _activePreviewSound: any = null;
+
 /**
- * Play a tone preview using expo-av
+ * Stop any currently playing preview
+ */
+export async function stopTonePreview(): Promise<void> {
+    if (_activePreviewSound) {
+        try { await _activePreviewSound.stopAsync(); await _activePreviewSound.unloadAsync(); } catch { }
+        _activePreviewSound = null;
+    }
+}
+
+/**
+ * Play a tone preview using expo-av (user-picked URI)
  */
 export async function playTonePreview(uri: string): Promise<void> {
     try {
+        await stopTonePreview();
         const { Audio } = require('expo-av');
         const { sound } = await Audio.Sound.createAsync({ uri });
+        _activePreviewSound = sound;
         await sound.playAsync();
-        // Auto-unload after 5 seconds
         setTimeout(async () => {
             try { await sound.stopAsync(); await sound.unloadAsync(); } catch { }
+            if (_activePreviewSound === sound) _activePreviewSound = null;
         }, 5000);
     } catch (err) {
         console.error('Failed to play tone preview:', err);
+    }
+}
+
+/**
+ * Play bundled app default tone preview
+ */
+export async function playBundledTonePreview(type: 'adhan' | 'iqamah'): Promise<void> {
+    try {
+        await stopTonePreview();
+        const { Audio } = require('expo-av');
+        const asset = type === 'adhan'
+            ? require('../../assets/sounds/hayya_lasala.wav')
+            : require('../../assets/sounds/hayya_lalfalah.wav');
+        const { sound } = await Audio.Sound.createAsync(asset);
+        _activePreviewSound = sound;
+        await sound.playAsync();
+        setTimeout(async () => {
+            try { await sound.stopAsync(); await sound.unloadAsync(); } catch { }
+            if (_activePreviewSound === sound) _activePreviewSound = null;
+        }, 5000);
+    } catch (err) {
+        console.error('Failed to play bundled tone preview:', err);
+    }
+}
+
+/**
+ * Play system default notification sound preview
+ */
+export async function playDefaultTonePreview(): Promise<void> {
+    try {
+        await stopTonePreview();
+        // Fire a local notification with default sound, then dismiss it
+        const id = await Notifications.scheduleNotificationAsync({
+            content: {
+                title: '🔔 Sound Preview',
+                body: 'This is the device default notification sound',
+                sound: 'default',
+            },
+            trigger: null,
+        });
+        // Auto dismiss after 3 seconds
+        setTimeout(async () => {
+            try { await Notifications.dismissNotificationAsync(id); } catch { }
+        }, 3000);
+    } catch (err) {
+        console.error('Failed to play default tone preview:', err);
     }
 }
 
@@ -345,28 +406,30 @@ export async function schedulePrayerNotifications(
 }
 
 /**
- * Show persistent sticky notification with current/next prayer
+ * Show persistent sticky notification with current/next prayer + countdown
  */
 export async function showPersistentNotification(
-    currentOrNext: { name: string; time: string; label: string } | null,
+    currentOrNext: { name: string; time: string; label: string; countdown?: string } | null,
     mosqueName?: string
 ): Promise<void> {
     const enabled = await isNotificationsEnabled();
     if (!enabled || !currentOrNext) return;
 
     const mosqueNameDisplay = mosqueName || await getMosqueName();
+    const countdownText = currentOrNext.countdown ? ` • ${currentOrNext.countdown} left` : '';
 
     try {
         // Cancel existing sticky
-        await Notifications.dismissNotificationAsync('prayer-sticky');
+        try { await Notifications.dismissNotificationAsync('prayer-sticky'); } catch { }
 
         await Notifications.scheduleNotificationAsync({
             identifier: 'prayer-sticky',
             content: {
-                title: `☪ ${currentOrNext.label}`,
-                body: `${currentOrNext.name}: ${formatTime12h(currentOrNext.time)} • ${mosqueNameDisplay}`,
+                title: `☪ ${currentOrNext.label}: ${currentOrNext.name}`,
+                body: `${formatTime12h(currentOrNext.time)}${countdownText} • ${mosqueNameDisplay}`,
                 sound: undefined,
                 sticky: true,
+                autoDismiss: false,
                 priority: Notifications.AndroidNotificationPriority.LOW,
                 ...(Platform.OS === 'android' && { channelId: 'prayer-sticky' }),
                 data: { type: 'sticky' },
