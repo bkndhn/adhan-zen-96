@@ -10,9 +10,10 @@ import { useHijriDate } from '../hooks/useHijriDate';
 import { useLocations } from '../hooks/useLocations';
 import { useLanguage } from '../i18n/LanguageContext';
 import { formatTime12h } from '../utils/formatTime';
-import { useQuranVerse } from '../hooks/useQuranVerse';
-import { showPersistentNotification, isNotificationsEnabled } from '../native/notifications';
+import { schedulePrayerNotifications, isNotificationsEnabled } from '../native/notifications';
 import { registerBackgroundSync, manualSync } from '../native/backgroundSync';
+import { isDndAccessGranted, openDndAccessSettings } from '../native/dndService';
+import { useTheme } from '../theme/ThemeContext';
 import type { Prayer, ForbiddenTime } from '../types/prayer.types';
 
 interface HomeScreenProps {
@@ -32,19 +33,38 @@ function getPrayerEmoji(type: string): string {
 }
 
 export const HomeScreen = ({ selectedLocationId, onLocationSelect }: HomeScreenProps) => {
+    const { colors, isDark } = useTheme();
     const { data: hijriDate } = useHijriDate();
     const {
-        prayerTimes, ramadanEntries, extraPrayers, nextPrayer, timeUntilNext,
-        forbiddenTimes, isRamadan, isLoading, refetch
+        prayerTimes, notificationPrayers, extraPrayers, currentPrayer, nextPrayer, timeUntilNext, forbiddenTimes,
+        isRamadan, ramadanEntries,
+        showSahar, toggleSahar, saharTime,
+        isLoading, refetch
     } = usePrayerTimes(selectedLocationId, undefined, hijriDate?.monthNumber);
     const { t } = useLanguage();
     const { data: locations } = useLocations();
-    const { verse: quranVerse } = useQuranVerse();
     const [refreshing, setRefreshing] = useState(false);
     const [showMosqueModal, setShowMosqueModal] = useState(false);
     const [mosqueName, setMosqueName] = useState<string>('');
     const [userLat, setUserLat] = useState<number | null>(null);
     const [userLon, setUserLon] = useState<number | null>(null);
+    const [dndEnabled, setDndEnabled] = useState(false);
+    const [dndAccessGranted, setDndAccessGranted] = useState(false);
+
+    // Check real DND access status on mount and foreground return
+    useEffect(() => {
+        const checkDnd = async () => {
+            const granted = await isDndAccessGranted();
+            setDndAccessGranted(granted);
+            const savedDnd = await AsyncStorage.getItem('dndEnabled');
+            setDndEnabled(savedDnd === 'true');
+        };
+        checkDnd();
+        const sub = AppState.addEventListener('change', (state) => {
+            if (state === 'active') checkDnd();
+        });
+        return () => sub.remove();
+    }, []);
 
     useEffect(() => {
         (async () => {
@@ -78,6 +98,8 @@ export const HomeScreen = ({ selectedLocationId, onLocationSelect }: HomeScreenP
 
     useEffect(() => {
         AsyncStorage.getItem('selectedMosqueName').then(name => { if (name) setMosqueName(name); });
+        // Load DND status
+        AsyncStorage.getItem('dndEnabled').then(val => setDndEnabled(val === 'true'));
     }, []);
 
     useEffect(() => {
@@ -100,31 +122,28 @@ export const HomeScreen = ({ selectedLocationId, onLocationSelect }: HomeScreenP
         manualSync().catch(() => { });
     }, []);
 
-    // Re-sync when app returns to foreground
+    // Re-sync when app returns to foreground + refresh DND state
     useEffect(() => {
         const sub = AppState.addEventListener('change', (state) => {
             if (state === 'active') {
                 manualSync().catch(() => { });
+                AsyncStorage.getItem('dndEnabled').then(val => setDndEnabled(val === 'true'));
             }
         });
         return () => sub.remove();
     }, []);
 
-    // Persistent notification bar with countdown
+    // Schedule prayer notifications when prayer data or mosque changes
     useEffect(() => {
-        if (!nextPrayer || !mosqueName) return;
-        const updateSticky = async () => {
+        if (notificationPrayers.length === 0 || !mosqueName) return;
+        const scheduleNotifs = async () => {
             const enabled = await isNotificationsEnabled();
             if (!enabled) return;
-            await showPersistentNotification(
-                { name: nextPrayer.name, time: nextPrayer.adhan, label: 'Next Prayer', countdown: timeUntilNext || undefined },
-                mosqueName
-            );
+            await schedulePrayerNotifications(notificationPrayers, mosqueName);
+            console.log('📅 Notifications re-scheduled from HomeScreen');
         };
-        updateSticky();
-        const interval = setInterval(updateSticky, 60000); // Update every minute
-        return () => clearInterval(interval);
-    }, [nextPrayer, timeUntilNext, mosqueName]);
+        scheduleNotifs();
+    }, [notificationPrayers, mosqueName]);
 
     const handleMosqueSelect = async (locationId: string, name: string) => {
         onLocationSelect?.(locationId); setMosqueName(name);
@@ -135,10 +154,10 @@ export const HomeScreen = ({ selectedLocationId, onLocationSelect }: HomeScreenP
 
     if (isLoading) {
         return (
-            <View style={styles.loadingContainer}>
-                <View style={styles.loadingCard}>
-                    <ActivityIndicator size="large" color="#059669" />
-                    <Text style={styles.loadingText}>Loading prayer times...</Text>
+            <View style={[styles.loadingContainer, { backgroundColor: colors.background }]}>
+                <View style={[styles.loadingCard, { backgroundColor: colors.surface }]}>
+                    <ActivityIndicator size="large" color={colors.primary} />
+                    <Text style={[styles.loadingText, { color: colors.primary }]}>{t('loadingPrayerTimes')}</Text>
                 </View>
             </View>
         );
@@ -154,103 +173,143 @@ export const HomeScreen = ({ selectedLocationId, onLocationSelect }: HomeScreenP
         return t(prayer.type) || prayer.name;
     };
 
+    const getPrayerRowBg = (type: string, isDarkMode: boolean): string => {
+        const colors_map: Record<string, string> = isDarkMode ? {
+            fajr: '#1e293b', dhuhr: '#1c1917', asr: '#1c1917', maghrib: '#1a1625', isha: '#1a1625', jummah: '#0f3326',
+        } : {
+            fajr: '#eef2ff', dhuhr: '#fefce8', asr: '#fff7ed', maghrib: '#fdf2f8', isha: '#f5f3ff', jummah: '#ecfdf5',
+        };
+        return colors_map[type] || 'transparent';
+    };
+
     return (
-        <View style={{ flex: 1, backgroundColor: '#f0fdf4' }}>
+        <View style={{ flex: 1, backgroundColor: colors.background }}>
             <ScrollView
                 style={styles.container}
-                refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} colors={['#059669']} tintColor="#059669" />}
+                refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} colors={[colors.primary]} tintColor={colors.primary} />}
                 showsVerticalScrollIndicator={false}
             >
                 {/* Header */}
-                <View style={styles.header}>
+                <View style={[styles.header, { backgroundColor: colors.headerBg }]}>
                     <View style={styles.headerTop}>
                         <View>
-                            <Text style={styles.headerTitle}>☪ Adhan Zen</Text>
-                            <Text style={styles.dateText}>{dateString} {hijriDate ? `• ${hijriDate.adjustedDate}` : ''}</Text>
+                            <Text style={[styles.headerTitle, { color: colors.headerText }]}>☪ Adhan Zen</Text>
+                            <Text style={[styles.dateText, { color: colors.headerSubtext }]}>{dateString} {hijriDate ? `• ${hijriDate.adjustedDate}` : ''}</Text>
                         </View>
-                        {isRamadan && (
-                            <View style={styles.ramadanBadge}>
-                                <Text style={styles.ramadanBadgeText}>🌙 {t('ramadanMode')}</Text>
-                            </View>
-                        )}
+                        {/* DND badge + Ramadan badge */}
+                        <View style={{ alignItems: 'flex-end', gap: 4 }}>
+                            {isRamadan && (
+                                <View style={styles.ramadanBadge}>
+                                    <Text style={styles.ramadanBadgeText}>🌙 {t('ramadanMode')}</Text>
+                                </View>
+                            )}
+                            <TouchableOpacity
+                                activeOpacity={0.7}
+                                onPress={() => {
+                                    if (!dndAccessGranted) {
+                                        openDndAccessSettings();
+                                    }
+                                }}
+                                style={[
+                                    styles.dndBadge,
+                                    { backgroundColor: (dndEnabled && dndAccessGranted) ? '#d1fae5' : '#fee2e2' }
+                                ]}
+                            >
+                                <Text style={{ fontSize: 12 }}>{(dndEnabled && dndAccessGranted) ? '🔕' : '🔔'}</Text>
+                                <Text style={[
+                                    styles.dndBadgeText,
+                                    { color: (dndEnabled && dndAccessGranted) ? '#059669' : '#dc2626' }
+                                ]}>
+                                    {(dndEnabled && dndAccessGranted) ? t('dndOn') : t('dndOff')}
+                                </Text>
+                            </TouchableOpacity>
+                        </View>
                     </View>
                     {/* Mosque Selector */}
-                    <TouchableOpacity style={styles.mosqueSelector} onPress={() => setShowMosqueModal(true)} activeOpacity={0.7}>
+                    <TouchableOpacity style={[styles.mosqueSelector, { backgroundColor: isDark ? 'rgba(255,255,255,0.1)' : 'rgba(255,255,255,0.15)' }]} onPress={() => setShowMosqueModal(true)} activeOpacity={0.7}>
                         <Text style={styles.mosqueSelectorIcon}>📍</Text>
-                        <Text style={styles.mosqueSelectorText} numberOfLines={1}>{mosqueName || 'Select Mosque / Mohalla'}</Text>
-                        <Text style={styles.mosqueSelectorArrow}>▾</Text>
+                        <Text style={styles.mosqueSelectorText} numberOfLines={1}>{mosqueName || `${t('selectMosque')} / ${t('myMohalla')}`}</Text>
+                        <Text style={[styles.mosqueSelectorArrow, { color: colors.headerSubtext }]}>▾</Text>
                     </TouchableOpacity>
                 </View>
 
+
                 {/* ── Compact Next Prayer Card (2 rows) ── */}
                 {nextPrayer && (
-                    <View style={styles.nextPrayerCard}>
+                    <View style={[styles.nextPrayerCard, { backgroundColor: colors.surface }]}>
                         <View style={styles.nextRow1}>
-                            <Text style={styles.nextLabel} numberOfLines={1}>{t('nextPrayer')}</Text>
+                            <Text style={[styles.nextLabel, { color: colors.textMuted }]} numberOfLines={1}>{t('nextPrayer')}</Text>
                             <Text style={styles.nextCountdown} numberOfLines={1}>⏱ {timeUntilNext} {t('left')}</Text>
                         </View>
                         <View style={styles.nextRow2}>
-                            <Text style={styles.nextName} numberOfLines={1}>{getPrayerEmoji(nextPrayer.type)} {getTranslatedName(nextPrayer)}</Text>
-                            <Text style={styles.nextTime}>{formatTime12h(nextPrayer.adhan)}</Text>
+                            <Text style={[styles.nextName, { color: colors.primary }]} numberOfLines={1}>{getPrayerEmoji(nextPrayer.type)} {getTranslatedName(nextPrayer)}</Text>
+                            <Text style={[styles.nextTime, { color: colors.text }]}>{formatTime12h(nextPrayer.adhan)}</Text>
                         </View>
                     </View>
                 )}
 
-                {/* Quran Verse of the Day */}
-                {quranVerse && (
-                    <View style={styles.verseCard}>
-                        <Text style={styles.verseArabic}>{quranVerse.arabic}</Text>
-                        <Text style={styles.verseTranslation}>{quranVerse.translation}</Text>
-                        <Text style={styles.verseRef}>— {quranVerse.reference}</Text>
-                    </View>
-                )}
+
 
                 {/* ── Ramadan Card (Sahar End / Iftar / Tharaweeh) ── */}
                 {isRamadan && ramadanEntries.length > 0 && (
-                    <View style={styles.ramadanCard}>
-                        <Text style={styles.ramadanCardTitle}>🌙 {t('ramadanMode')}</Text>
+                    <View style={[styles.ramadanCard, { backgroundColor: isDark ? colors.surfaceElevated : '#fefce8' }]}>
+                        <Text style={[styles.ramadanCardTitle, { color: colors.text }]}>🌙 {t('ramadanMode')}</Text>
                         <View style={styles.ramadanRow}>
                             {ramadanEntries.map((entry) => (
                                 <View key={entry.type} style={styles.ramadanItem}>
-                                    <View style={styles.ramadanIconWrap}>
+                                    <View style={[styles.ramadanIconWrap, { backgroundColor: isDark ? colors.primarySurface : '#fff7ed' }]}>
                                         <Text style={styles.ramadanIcon}>{getPrayerEmoji(entry.type)}</Text>
                                     </View>
-                                    <Text style={styles.ramadanName}>{getTranslatedName(entry)}</Text>
-                                    <Text style={styles.ramadanTime}>{formatTime12h(entry.adhan)}</Text>
+                                    <Text style={[styles.ramadanName, { color: colors.textSecondary }]}>{getTranslatedName(entry)}</Text>
+                                    <Text style={[styles.ramadanTime, { color: colors.text }]}>{formatTime12h(entry.adhan)}</Text>
                                 </View>
                             ))}
                         </View>
                     </View>
                 )}
 
+                {/* ── Sahar Card (non-Ramadan, user opted in) ── */}
+                {!isRamadan && showSahar && saharTime && (
+                    <View style={[styles.saharCard, { backgroundColor: isDark ? colors.surfaceElevated : '#eff6ff' }]}>
+                        <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 }}>
+                            <Text style={{ fontSize: 20 }}>🍽️</Text>
+                            <View style={{ alignItems: 'center' }}>
+                                <Text style={{ fontSize: 13, fontWeight: '700', color: isDark ? colors.info : '#1e40af', marginBottom: 2 }}>{t('saharSehri')}</Text>
+                                <Text style={{ fontSize: 18, fontWeight: '800', color: isDark ? colors.info : '#1d4ed8' }}>{formatTime12h(saharTime)}</Text>
+                            </View>
+                        </View>
+                    </View>
+                )}
+
                 {/* ── 5 Daily Prayer Times (single header) ── */}
-                <View style={styles.prayerListCard}>
-                    <Text style={styles.sectionTitle}>{t('prayerTimes')}</Text>
+                <View style={[styles.prayerListCard, { backgroundColor: colors.surface }]}>
+                    <Text style={[styles.sectionTitle, { color: colors.text }]}>{t('prayerTimes')}</Text>
                     {/* Single header row */}
-                    <View style={styles.prayerHeaderRow}>
-                        <Text style={[styles.headerCol, { flex: 1.3 }]}>{t('salah')}</Text>
-                        <Text style={[styles.headerCol, { textAlign: 'center' }]}>{t('adhan')}</Text>
-                        <Text style={[styles.headerCol, { textAlign: 'center' }]}>{t('iqamah')}</Text>
+                    <View style={[styles.prayerHeaderRow, { borderBottomColor: colors.border }]}>
+                        <Text style={[styles.headerCol, { flex: 1.3, color: colors.textMuted }]}>{t('salah')}</Text>
+                        <Text style={[styles.headerCol, { textAlign: 'center', color: colors.textMuted }]}>{t('adhan')}</Text>
+                        <Text style={[styles.headerCol, { textAlign: 'center', color: colors.textMuted }]}>{t('iqamah')}</Text>
                     </View>
                     {prayerTimes.map((prayer, index) => {
                         const isNext = nextPrayer?.type === prayer.type;
+                        const rowBg = getPrayerRowBg(prayer.type, isDark);
                         return (
-                            <View key={prayer.type} style={[styles.prayerRow, isNext && styles.nextPrayerRow]}>
+                            <View key={prayer.type} style={[styles.prayerRow, { borderBottomColor: colors.borderLight, backgroundColor: rowBg }, isNext && [styles.nextPrayerRow, { backgroundColor: colors.primarySurface }]]}>
                                 <View style={styles.prayerNameCol}>
                                     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
                                         <Text style={{ fontSize: 14 }}>{getPrayerEmoji(prayer.type)}</Text>
-                                        <Text style={[styles.prayerName, isNext && styles.nextPrayerText]} numberOfLines={1}>
+                                        <Text style={[styles.prayerName, { color: colors.text }, isNext && { color: colors.primary, fontSize: 19, fontWeight: '800' }]} numberOfLines={1}>
                                             {getTranslatedName(prayer)}
                                         </Text>
                                     </View>
                                 </View>
                                 <View style={styles.prayerTimeCol}>
-                                    <Text style={[styles.prayerTime, isNext && styles.nextPrayerText]} numberOfLines={1}>
+                                    <Text style={[styles.prayerTime, { color: colors.textSecondary }, isNext && { color: colors.primary, fontSize: 19, fontWeight: '800' }]} numberOfLines={1}>
                                         {formatTime12h(prayer.adhan)}
                                     </Text>
                                 </View>
                                 <View style={styles.prayerTimeCol}>
-                                    <Text style={[styles.prayerTime, isNext && styles.nextPrayerText]} numberOfLines={1}>
+                                    <Text style={[styles.prayerTime, { color: colors.textSecondary }, isNext && { color: colors.primary, fontSize: 19, fontWeight: '800' }]} numberOfLines={1}>
                                         {formatTime12h(prayer.iqamah)}
                                     </Text>
                                 </View>
@@ -260,26 +319,26 @@ export const HomeScreen = ({ selectedLocationId, onLocationSelect }: HomeScreenP
                     {prayerTimes.length === 0 && (
                         <View style={styles.emptyState}>
                             <Text style={styles.emptyEmoji}>🕌</Text>
-                            <Text style={styles.emptyTitle}>No prayer times</Text>
-                            <Text style={styles.emptyText}>Tap the mosque selector above to choose your mosque</Text>
+                            <Text style={[styles.emptyTitle, { color: colors.text }]}>{t('noPrayerTimes')}</Text>
+                            <Text style={[styles.emptyText, { color: colors.textMuted }]}>{t('selectMosqueHint')}</Text>
                         </View>
                     )}
                 </View>
 
                 {/* ── Tahajjud & Ishraq Card ── */}
                 {extraPrayers.length > 0 && (
-                    <View style={styles.extraCard}>
-                        <Text style={styles.extraTitle}>🌌 {t('specialPrayers')}</Text>
+                    <View style={[styles.extraCard, { backgroundColor: isDark ? colors.surfaceElevated : '#f0f9ff' }]}>
+                        <Text style={[styles.extraTitle, { color: colors.text }]}>🌌 {t('specialPrayers')}</Text>
                         <View style={styles.extraRow}>
                             {extraPrayers.map((ep) => (
                                 <View key={ep.type} style={styles.extraItem}>
-                                    <View style={styles.extraIconWrap}>
+                                    <View style={[styles.extraIconWrap, { backgroundColor: isDark ? colors.primarySurface : '#e0f2fe' }]}>
                                         <Text style={{ fontSize: 20 }}>{getPrayerEmoji(ep.type)}</Text>
                                     </View>
-                                    <Text style={styles.extraName}>{getTranslatedName(ep)}</Text>
-                                    <Text style={styles.extraTime}>{formatTime12h(ep.adhan)}</Text>
+                                    <Text style={[styles.extraName, { color: colors.textSecondary }]}>{getTranslatedName(ep)}</Text>
+                                    <Text style={[styles.extraTime, { color: colors.text }]}>{formatTime12h(ep.adhan)}</Text>
                                     {ep.type === 'tahajjud' && ep.iqamah !== ep.adhan && (
-                                        <Text style={styles.extraSub}>→ {formatTime12h(ep.iqamah)}</Text>
+                                        <Text style={[styles.extraSub, { color: colors.textMuted }]}>→ {formatTime12h(ep.iqamah)}</Text>
                                     )}
                                 </View>
                             ))}
@@ -289,17 +348,17 @@ export const HomeScreen = ({ selectedLocationId, onLocationSelect }: HomeScreenP
 
                 {/* ── Forbidden Times ── */}
                 {forbiddenTimes.length > 0 && (
-                    <View style={styles.forbiddenCard}>
-                        <Text style={styles.sectionTitle}>{t('forbiddenTimes')}</Text>
+                    <View style={[styles.forbiddenCard, { backgroundColor: colors.surface }]}>
+                        <Text style={[styles.sectionTitle, { color: colors.text }]}>{t('forbiddenTimes')}</Text>
                         <View style={styles.forbiddenRow}>
                             {forbiddenTimes.map((ft) => (
                                 <View key={ft.type} style={styles.forbiddenItem}>
-                                    <View style={styles.forbiddenIconWrap}>
+                                    <View style={[styles.forbiddenIconWrap, { backgroundColor: isDark ? '#451a1a' : '#fef2f2' }]}>
                                         <Text style={styles.forbiddenIcon}>
                                             {ft.type === 'sunrise' ? '🌅' : ft.type === 'noon' ? '☀️' : '🌇'}
                                         </Text>
                                     </View>
-                                    <Text style={styles.forbiddenName}>{t(ft.type === 'noon' ? 'midNoon' : ft.type)}</Text>
+                                    <Text style={[styles.forbiddenName, { color: colors.textSecondary }]}>{t(ft.type === 'noon' ? 'midNoon' : ft.type)}</Text>
                                     <Text style={styles.forbiddenTime}>{formatTime12h(ft.time)}</Text>
                                 </View>
                             ))}
@@ -313,11 +372,11 @@ export const HomeScreen = ({ selectedLocationId, onLocationSelect }: HomeScreenP
             {/* Mosque Selector Modal */}
             <Modal visible={showMosqueModal} animationType="slide" transparent onRequestClose={() => setShowMosqueModal(false)}>
                 <View style={styles.modalOverlay}>
-                    <View style={styles.modalContent}>
-                        <View style={styles.modalHeader}>
-                            <Text style={styles.modalTitle}>🕌 Select Mosque</Text>
+                    <View style={[styles.modalContent, { backgroundColor: colors.surface }]}>
+                        <View style={[styles.modalHeader, { borderBottomColor: colors.borderLight }]}>
+                            <Text style={[styles.modalTitle, { color: colors.text }]}>🕌 {t('selectMosque')}</Text>
                             <TouchableOpacity onPress={() => setShowMosqueModal(false)}>
-                                <Text style={styles.modalClose}>✕</Text>
+                                <Text style={[styles.modalClose, { color: colors.textMuted }]}>✕</Text>
                             </TouchableOpacity>
                         </View>
                         <FlatList
@@ -327,27 +386,27 @@ export const HomeScreen = ({ selectedLocationId, onLocationSelect }: HomeScreenP
                                 const dist = calcDist(item.latitude, item.longitude);
                                 return (
                                     <TouchableOpacity
-                                        style={[styles.mosqueItem, item.id === selectedLocationId && styles.mosqueItemActive]}
+                                        style={[styles.mosqueItem, item.id === selectedLocationId && { backgroundColor: colors.primarySurface }]}
                                         onPress={() => handleMosqueSelect(item.id, item.mosque_name)}
                                     >
                                         <View style={{ flex: 1 }}>
-                                            <Text style={[styles.mosqueItemName, item.id === selectedLocationId && styles.mosqueItemNameActive]} numberOfLines={1}>
+                                            <Text style={[styles.mosqueItemName, { color: colors.text }, item.id === selectedLocationId && { color: colors.primary }]} numberOfLines={1}>
                                                 {item.mosque_name}
                                             </Text>
-                                            <Text style={styles.mosqueItemDistrict} numberOfLines={1}>{item.district}</Text>
+                                            <Text style={[styles.mosqueItemDistrict, { color: colors.textMuted }]} numberOfLines={1}>{item.district}</Text>
                                         </View>
                                         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
                                             {dist !== null && (
-                                                <View style={{ backgroundColor: '#ecfdf5', paddingHorizontal: 8, paddingVertical: 3, borderRadius: 8 }}>
-                                                    <Text style={{ fontSize: 11, color: '#059669', fontWeight: '700' }}>{dist.toFixed(1)} km</Text>
+                                                <View style={{ backgroundColor: colors.primarySurface, paddingHorizontal: 8, paddingVertical: 3, borderRadius: 8 }}>
+                                                    <Text style={{ fontSize: 11, color: colors.primary, fontWeight: '700' }}>{dist.toFixed(1)} km</Text>
                                                 </View>
                                             )}
-                                            {item.id === selectedLocationId && <Text style={styles.mosqueItemCheck}>✓</Text>}
+                                            {item.id === selectedLocationId && <Text style={[styles.mosqueItemCheck, { color: colors.primary }]}>✓</Text>}
                                         </View>
                                     </TouchableOpacity>
                                 );
                             }}
-                            ItemSeparatorComponent={() => <View style={styles.mosqueItemSep} />}
+                            ItemSeparatorComponent={() => <View style={[styles.mosqueItemSep, { backgroundColor: colors.borderLight }]} />}
                             showsVerticalScrollIndicator={false}
                         />
                     </View>
@@ -375,6 +434,10 @@ const styles = StyleSheet.create({
     mosqueSelectorText: { flex: 1, fontSize: 14, color: '#fff', fontWeight: '600' },
     mosqueSelectorArrow: { fontSize: 14, color: '#d1fae5' },
 
+    // Badge Styles
+    dndBadge: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#fee2e2', paddingHorizontal: 10, paddingVertical: 4, borderRadius: 10, gap: 4 },
+    dndBadgeText: { fontSize: 11, fontWeight: '700', color: '#dc2626' },
+
     // Next Prayer — compact 2 rows
     nextPrayerCard: { marginHorizontal: 16, marginTop: -14, backgroundColor: '#fff', borderRadius: 18, paddingHorizontal: 18, paddingVertical: 14, elevation: 8, shadowColor: '#059669', shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.15, shadowRadius: 12 },
     nextRow1: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 },
@@ -394,18 +457,21 @@ const styles = StyleSheet.create({
     ramadanName: { fontSize: 11, color: '#92400e', marginBottom: 3, fontWeight: '600' },
     ramadanTime: { fontSize: 15, fontWeight: '700', color: '#d97706' },
 
+    // Sahar Card (non-Ramadan, voluntary fasting)
+    saharCard: { marginHorizontal: 16, marginTop: 14, backgroundColor: '#eff6ff', borderRadius: 18, padding: 16, elevation: 3, shadowColor: '#000', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.06, shadowRadius: 6, borderWidth: 1, borderColor: '#bfdbfe' },
+
     // Prayer List
-    prayerListCard: { marginHorizontal: 16, marginTop: 14, backgroundColor: '#fff', borderRadius: 18, padding: 16, elevation: 4, shadowColor: '#000', shadowOffset: { width: 0, height: 3 }, shadowOpacity: 0.08, shadowRadius: 10 },
-    sectionTitle: { fontSize: 18, fontWeight: '800', color: '#1f2937', marginBottom: 12, letterSpacing: 0.5 },
-    prayerHeaderRow: { flexDirection: 'row', paddingVertical: 6, borderBottomWidth: 1.5, borderBottomColor: '#e5e7eb', marginBottom: 2 },
-    headerCol: { flex: 1, fontSize: 10, fontWeight: '700', color: '#9ca3af', textTransform: 'uppercase', letterSpacing: 0.5 },
-    prayerRow: { flexDirection: 'row', paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: '#f3f4f6', alignItems: 'center' },
-    nextPrayerRow: { backgroundColor: '#ecfdf5', borderRadius: 12, paddingHorizontal: 10, marginHorizontal: -10, borderBottomColor: 'transparent' },
+    prayerListCard: { marginHorizontal: 16, marginTop: 14, backgroundColor: '#fff', borderRadius: 18, padding: 18, elevation: 4, shadowColor: '#000', shadowOffset: { width: 0, height: 3 }, shadowOpacity: 0.08, shadowRadius: 10 },
+    sectionTitle: { fontSize: 20, fontWeight: '800', color: '#1f2937', marginBottom: 14, letterSpacing: 0.5 },
+    prayerHeaderRow: { flexDirection: 'row', paddingVertical: 8, borderBottomWidth: 2, borderBottomColor: '#d1d5db', marginBottom: 4 },
+    headerCol: { flex: 1, fontSize: 11, fontWeight: '700', color: '#9ca3af', textTransform: 'uppercase', letterSpacing: 0.5 },
+    prayerRow: { flexDirection: 'row', paddingVertical: 16, borderBottomWidth: 1.5, borderBottomColor: '#e5e7eb', alignItems: 'center' },
+    nextPrayerRow: { backgroundColor: '#ecfdf5', borderRadius: 14, paddingHorizontal: 12, marginHorizontal: -12, borderBottomColor: 'transparent' },
     prayerNameCol: { flex: 1.3, flexShrink: 1 },
-    prayerName: { fontSize: 14, fontWeight: '700', color: '#374151', flexShrink: 1 },
-    nextPrayerText: { color: '#059669', fontSize: 16, fontWeight: '800' },
+    prayerName: { fontSize: 17, fontWeight: '700', color: '#374151', flexShrink: 1 },
+    nextPrayerText: { color: '#059669', fontSize: 19, fontWeight: '800' },
     prayerTimeCol: { flex: 1, alignItems: 'center', flexShrink: 0 },
-    prayerTime: { fontSize: 14, fontWeight: '600', color: '#4b5563' },
+    prayerTime: { fontSize: 17, fontWeight: '600', color: '#4b5563' },
 
     // Extra prayers (Tahajjud/Ishraq)
     extraCard: { marginHorizontal: 16, marginTop: 14, backgroundColor: '#f5f3ff', borderRadius: 18, padding: 16, elevation: 3, shadowColor: '#000', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.06, shadowRadius: 6, borderWidth: 1, borderColor: '#e9d5ff' },
@@ -446,9 +512,10 @@ const styles = StyleSheet.create({
     mosqueItemCheck: { fontSize: 18, color: '#059669', fontWeight: '700' },
     mosqueItemSep: { height: 1, backgroundColor: '#f3f4f6', marginHorizontal: 20 },
 
-    // Quran verse
-    verseCard: { marginHorizontal: 16, marginTop: 14, backgroundColor: '#fffbeb', borderRadius: 18, padding: 20, elevation: 2, shadowColor: '#000', shadowOffset: { width: 0, height: 1 }, shadowOpacity: 0.05, shadowRadius: 4, borderWidth: 1, borderColor: '#fde68a' },
-    verseArabic: { fontSize: 22, color: '#92400e', textAlign: 'center', fontWeight: '600', lineHeight: 36, marginBottom: 12 },
-    verseTranslation: { fontSize: 14, color: '#78350f', textAlign: 'center', fontStyle: 'italic', lineHeight: 22, marginBottom: 8 },
-    verseRef: { fontSize: 12, color: '#b45309', textAlign: 'center', fontWeight: '600' },
+    // Quran verse styles removed
+
+    // DND Bar
+    dndBar: { flexDirection: 'row', alignItems: 'center', marginHorizontal: 16, marginTop: 10, paddingHorizontal: 14, paddingVertical: 8, borderRadius: 12, gap: 8 },
+    dndText: { fontSize: 13, fontWeight: '700' },
+    dndHint: { fontSize: 11, marginLeft: 'auto' },
 });

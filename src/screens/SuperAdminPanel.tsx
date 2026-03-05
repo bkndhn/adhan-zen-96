@@ -7,6 +7,7 @@ import { supabase } from '../integrations/supabase/client';
 import { useLocations } from '../hooks/useLocations';
 import { useAllCustomFilters, manageFilter, type CustomFilter } from '../hooks/useCustomFilters';
 import { useTheme } from '../theme/ThemeContext';
+import { useAppSettings, updateAppSetting } from '../hooks/useAppSettings';
 
 const SUPABASE_URL = "https://lhufqnokmdqkvzcxqwkl.supabase.co";
 
@@ -35,7 +36,7 @@ export const SuperAdminPanel = ({ onBack }: SuperAdminPanelProps) => {
     const [showSuperPassword, setShowSuperPassword] = useState(false);
     const [isAuthenticated, setIsAuthenticated] = useState(false);
     const [loading, setLoading] = useState(false);
-    const [activeTab, setActiveTab] = useState<'mosques' | 'filters'>('mosques');
+    const [activeTab, setActiveTab] = useState<'mosques' | 'filters' | 'settings'>('mosques');
     const [search, setSearch] = useState('');
 
     // Mosque management
@@ -65,6 +66,17 @@ export const SuperAdminPanel = ({ onBack }: SuperAdminPanelProps) => {
     const [editFilterName, setEditFilterName] = useState('');
     const [editFilterIcon, setEditFilterIcon] = useState('🏷️');
     const [editFilterColor, setEditFilterColor] = useState('emerald');
+
+    // App Settings (Hijri + Ramadan)
+    const { hijriAdjustment, isRamadan, isLoading: settingsLoading, refetch: refetchSettings } = useAppSettings();
+    const [localHijriAdj, setLocalHijriAdj] = useState<number>(-1);
+    const [localIsRamadan, setLocalIsRamadan] = useState(false);
+    const [settingsSaving, setSettingsSaving] = useState(false);
+
+    useEffect(() => {
+        setLocalHijriAdj(hijriAdjustment);
+        setLocalIsRamadan(isRamadan);
+    }, [hijriAdjustment, isRamadan]);
 
     const handleSuperLogin = async () => {
         setLoading(true);
@@ -318,6 +330,35 @@ export const SuperAdminPanel = ({ onBack }: SuperAdminPanelProps) => {
         return l.mosque_name.toLowerCase().includes(q) || l.district.toLowerCase().includes(q);
     });
 
+    const handleUpdateHijriAdj = async (val: number) => {
+        setLocalHijriAdj(val);
+        setSettingsSaving(true);
+        try {
+            await updateAppSetting(superPassword, 'hijri_adjustment', val.toString());
+            refetchSettings();
+        } catch (err: any) {
+            Alert.alert('Error', err.message);
+            setLocalHijriAdj(hijriAdjustment); // revert
+        } finally {
+            setSettingsSaving(false);
+        }
+    };
+
+    const handleToggleRamadan = async (val: boolean) => {
+        setLocalIsRamadan(val);
+        setSettingsSaving(true);
+        try {
+            await updateAppSetting(superPassword, 'is_ramadan', val.toString());
+            refetchSettings();
+            Alert.alert('✅ Updated', `Ramadan mode ${val ? 'enabled' : 'disabled'} for all users.`);
+        } catch (err: any) {
+            Alert.alert('Error', err.message);
+            setLocalIsRamadan(isRamadan); // revert
+        } finally {
+            setSettingsSaving(false);
+        }
+    };
+
     // LOGIN
     if (!isAuthenticated) {
         return (
@@ -327,7 +368,7 @@ export const SuperAdminPanel = ({ onBack }: SuperAdminPanelProps) => {
                         <Text style={{ fontSize: 20 }}>←</Text>
                     </TouchableOpacity>
                 </View>
-                <View style={styles.loginCard}>
+                <View style={[styles.loginCard, { backgroundColor: colors.cardBg }]}>
                     <Text style={{ fontSize: 40, marginBottom: 12 }}>🛡️</Text>
                     <Text style={[styles.loginTitle, { color: colors.text }]}>Super Admin</Text>
                     <Text style={[styles.loginSubtitle, { color: colors.textMuted }]}>Manage all mosques and filters</Text>
@@ -378,6 +419,12 @@ export const SuperAdminPanel = ({ onBack }: SuperAdminPanelProps) => {
                     onPress={() => setActiveTab('filters')}
                 >
                     <Text style={[styles.tabText, activeTab === 'filters' && styles.tabTextActive]}>🏷️ Filters</Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                    style={[styles.tab, activeTab === 'settings' && styles.tabActive]}
+                    onPress={() => setActiveTab('settings')}
+                >
+                    <Text style={[styles.tabText, activeTab === 'settings' && styles.tabTextActive]}>⚙️ Settings</Text>
                 </TouchableOpacity>
             </View>
 
@@ -619,6 +666,73 @@ export const SuperAdminPanel = ({ onBack }: SuperAdminPanelProps) => {
                         ))}
                     </>
                 )}
+
+                {activeTab === 'settings' && (
+                    <>
+                        {/* Hijri Calendar Adjustment */}
+                        <View style={[styles.mosqueCard, { backgroundColor: colors.cardBg, borderColor: colors.border }]}>
+                            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 12 }}>
+                                <Text style={{ fontSize: 20 }}>📅</Text>
+                                <View style={{ flex: 1 }}>
+                                    <Text style={[styles.mosqueName, { color: colors.text }]}>Hijri Calendar Adjustment</Text>
+                                    <Text style={{ fontSize: 12, color: colors.textMuted }}>Adjust moon sighting for all users</Text>
+                                </View>
+                            </View>
+                            <View style={{ flexDirection: 'row', justifyContent: 'center', alignItems: 'center', gap: 20, marginTop: 4 }}>
+                                <TouchableOpacity
+                                    style={{ width: 48, height: 48, borderRadius: 24, backgroundColor: '#d1fae5', justifyContent: 'center', alignItems: 'center' }}
+                                    onPress={() => handleUpdateHijriAdj(localHijriAdj - 1)}
+                                    disabled={settingsSaving}
+                                >
+                                    <Text style={{ fontSize: 24, fontWeight: '700', color: '#059669' }}>−</Text>
+                                </TouchableOpacity>
+                                <Text style={{ fontSize: 32, fontWeight: '800', color: colors.text, minWidth: 50, textAlign: 'center' }}>
+                                    {localHijriAdj}
+                                </Text>
+                                <TouchableOpacity
+                                    style={{ width: 48, height: 48, borderRadius: 24, backgroundColor: '#d1fae5', justifyContent: 'center', alignItems: 'center' }}
+                                    onPress={() => handleUpdateHijriAdj(localHijriAdj + 1)}
+                                    disabled={settingsSaving}
+                                >
+                                    <Text style={{ fontSize: 24, fontWeight: '700', color: '#059669' }}>+</Text>
+                                </TouchableOpacity>
+                            </View>
+                            {settingsSaving && (
+                                <Text style={{ textAlign: 'center', marginTop: 8, fontSize: 12, color: colors.textMuted }}>Saving...</Text>
+                            )}
+                        </View>
+
+                        {/* Ramadan Mode */}
+                        <View style={[styles.mosqueCard, { backgroundColor: colors.cardBg, borderColor: colors.border }]}>
+                            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 4 }}>
+                                <Text style={{ fontSize: 20 }}>🌙</Text>
+                                <View style={{ flex: 1 }}>
+                                    <Text style={[styles.mosqueName, { color: colors.text }]}>Ramadan Mode</Text>
+                                    <Text style={{ fontSize: 12, color: colors.textMuted }}>
+                                        {localIsRamadan ? '✅ Active for all users' : 'Inactive — regular prayer times shown'}
+                                    </Text>
+                                </View>
+                            </View>
+                            <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingVertical: 12, borderTopWidth: 1, borderTopColor: colors.border, marginTop: 8 }}>
+                                <Text style={{ fontSize: 14, fontWeight: '500', color: colors.text }}>Enable Ramadan Mode</Text>
+                                <Switch
+                                    value={localIsRamadan}
+                                    onValueChange={handleToggleRamadan}
+                                    trackColor={{ false: '#d1d5db', true: '#a7f3d0' }}
+                                    thumbColor={localIsRamadan ? '#059669' : '#9ca3af'}
+                                    disabled={settingsSaving}
+                                />
+                            </View>
+                            <Text style={{ fontSize: 11, color: colors.textMuted, marginTop: 4 }}>
+                                ⚠️ This setting affects ALL users of the app. Enable during Ramadan to show Sahar, Iftar, and Tharaweeh timings.
+                            </Text>
+                        </View>
+
+                        {settingsLoading && (
+                            <ActivityIndicator size="small" color="#059669" style={{ marginTop: 20 }} />
+                        )}
+                    </>
+                )}
             </ScrollView>
         </View>
     );
@@ -628,7 +742,7 @@ const styles = StyleSheet.create({
     container: { flex: 1 },
     loginHeader: { paddingTop: 56, paddingHorizontal: 16 },
     backBtn: { padding: 8 },
-    loginCard: { marginHorizontal: 24, marginTop: 40, padding: 24, borderRadius: 20, backgroundColor: '#fff', elevation: 4, shadowColor: '#000', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.1, shadowRadius: 8, alignItems: 'center' },
+    loginCard: { marginHorizontal: 24, marginTop: 40, padding: 24, borderRadius: 20, elevation: 4, shadowColor: '#000', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.1, shadowRadius: 8, alignItems: 'center' },
     loginTitle: { fontSize: 22, fontWeight: '700', marginBottom: 4 },
     loginSubtitle: { fontSize: 12, marginBottom: 20 },
     input: { width: '100%', borderWidth: 1, borderRadius: 12, paddingHorizontal: 16, paddingVertical: 12, fontSize: 14, marginBottom: 10 },
@@ -645,7 +759,7 @@ const styles = StyleSheet.create({
     addBtn: { backgroundColor: '#059669', borderRadius: 12, paddingVertical: 12, alignItems: 'center', marginBottom: 12 },
     addBtnText: { color: '#fff', fontWeight: '700', fontSize: 14 },
     formCard: { padding: 12, borderRadius: 14, marginBottom: 12, gap: 8 },
-    formInput: { borderWidth: 1, borderColor: '#d1d5db', borderRadius: 10, paddingHorizontal: 12, paddingVertical: 10, fontSize: 14, backgroundColor: '#fff', color: '#1f2937' },
+    formInput: { borderWidth: 1, borderRadius: 10, paddingHorizontal: 12, paddingVertical: 10, fontSize: 14 },
     mosqueCard: { borderRadius: 14, borderWidth: 1, padding: 14, marginBottom: 10 },
     mosqueCardHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 4 },
     mosqueName: { fontSize: 16, fontWeight: '700' },

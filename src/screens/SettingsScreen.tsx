@@ -1,16 +1,17 @@
-import React, { useState, useEffect } from 'react';
-import { View, Text, StyleSheet, ScrollView, TouchableOpacity, Switch, Alert } from 'react-native';
+import React, { useState, useEffect, useRef } from 'react';
+import { View, Text, StyleSheet, ScrollView, TouchableOpacity, Switch, Alert, Animated } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useLanguage } from '../i18n/LanguageContext';
 import { LANGUAGE_LABELS, type Language } from '../i18n/translations';
 import { setNotificationsEnabled as updateNotifEnabled, isNotificationsEnabled, getTonePreferences, setTonePreference, setCustomToneUri, playTonePreview, playBundledTonePreview, playDefaultTonePreview, stopTonePreview } from '../native/notifications';
-import { useHijriDate } from '../hooks/useHijriDate';
 import { useTheme } from '../theme/ThemeContext';
+import { useAuth } from '../contexts/AuthContext';
 import * as DocumentPicker from 'expo-document-picker';
 
 interface SettingsScreenProps {
     onOpenAdmin?: () => void;
     onOpenSuperAdmin?: () => void;
+    onOpenProfile?: () => void;
 }
 
 const PRAYER_DND_LIST = [
@@ -21,18 +22,51 @@ const PRAYER_DND_LIST = [
     { key: 'isha', name: 'Isha', emoji: '🌙' },
 ];
 
-export const SettingsScreen = ({ onOpenAdmin, onOpenSuperAdmin }: SettingsScreenProps) => {
+export const SettingsScreen = ({ onOpenAdmin, onOpenSuperAdmin, onOpenProfile }: SettingsScreenProps) => {
     const { language, setLanguage, t, languages } = useLanguage();
     const { colors, isDark, toggleTheme } = useTheme();
+    const { isAuthenticated, user } = useAuth();
     const [showLangPicker, setShowLangPicker] = useState(false);
-    const [hijriAdj, setHijriAdj] = useState(-1);
+    const [showAdmin, setShowAdmin] = useState(false);
+    const tapCountRef = useRef(0);
+    const tapTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const adminRevealAnim = useRef(new Animated.Value(0)).current;
+
+    // Load persisted admin reveal state
+    useEffect(() => {
+        AsyncStorage.getItem('adminRevealed').then(val => {
+            if (val === 'true') {
+                setShowAdmin(true);
+                adminRevealAnim.setValue(1);
+            }
+        });
+    }, []);
+
+    const handleHeaderTap = () => {
+        tapCountRef.current += 1;
+        if (tapTimerRef.current) clearTimeout(tapTimerRef.current);
+        if (tapCountRef.current >= 4) {
+            tapCountRef.current = 0;
+            if (!showAdmin) {
+                setShowAdmin(true);
+                AsyncStorage.setItem('adminRevealed', 'true');
+                Animated.timing(adminRevealAnim, {
+                    toValue: 1,
+                    duration: 300,
+                    useNativeDriver: false,
+                }).start();
+            }
+        } else {
+            tapTimerRef.current = setTimeout(() => {
+                tapCountRef.current = 0;
+            }, 2000);
+        }
+    };
     const [dndEnabled, setDndEnabled] = useState(false);
     const [notifEnabled, setNotifEnabled] = useState(false);
     const [dndBefore, setDndBefore] = useState(5);
     const [dndAfter, setDndAfter] = useState<number>(10);
-    const [isRamadan, setIsRamadan] = useState(false);
-    const [autoRamadanOverride, setAutoRamadanOverride] = useState(false);
-    const { refetch: refetchHijri } = useHijriDate();
+    const [showSahar, setShowSahar] = useState(false);
     const [dndPrayers, setDndPrayers] = useState<Record<string, boolean>>({
         fajr: true, dhuhr: true, asr: true, maghrib: true, isha: true,
     });
@@ -45,20 +79,14 @@ export const SettingsScreen = ({ onOpenAdmin, onOpenSuperAdmin }: SettingsScreen
 
     useEffect(() => {
         const loadSettings = async () => {
-            const savedAdj = await AsyncStorage.getItem('hijriAdjustment');
-            if (savedAdj) setHijriAdj(parseInt(savedAdj));
             const savedDnd = await AsyncStorage.getItem('dndEnabled');
             if (savedDnd) setDndEnabled(savedDnd === 'true');
-            const savedNotif = await AsyncStorage.getItem('notificationsEnabled');
-            if (savedNotif) setNotifEnabled(savedNotif === 'true');
+            const notifOn = await isNotificationsEnabled();
+            setNotifEnabled(notifOn);
             const savedBefore = await AsyncStorage.getItem('dndBefore');
             if (savedBefore) setDndBefore(parseInt(savedBefore));
             const savedAfter = await AsyncStorage.getItem('dndAfter');
             if (savedAfter) setDndAfter(parseInt(savedAfter));
-            const savedRamadan = await AsyncStorage.getItem('isRamadan');
-            if (savedRamadan) setIsRamadan(savedRamadan === 'true');
-            const savedOverride = await AsyncStorage.getItem('autoRamadanOverride');
-            if (savedOverride) setAutoRamadanOverride(savedOverride === 'true');
 
             const tones = await getTonePreferences();
             setAdhanTone(tones.adhan as 'custom' | 'default' | 'user');
@@ -71,15 +99,11 @@ export const SettingsScreen = ({ onOpenAdmin, onOpenSuperAdmin }: SettingsScreen
             if (savedDndPrayers) {
                 try { setDndPrayers(JSON.parse(savedDndPrayers)); } catch { }
             }
+            const savedShowSahar = await AsyncStorage.getItem('showSahar');
+            if (savedShowSahar !== null) setShowSahar(savedShowSahar === 'true');
         };
         loadSettings();
     }, []);
-
-    const updateHijriAdj = async (val: number) => {
-        setHijriAdj(val);
-        await AsyncStorage.setItem('hijriAdjustment', val.toString());
-        refetchHijri();
-    };
 
     const toggleDnd = async (val: boolean) => {
         setDndEnabled(val);
@@ -90,7 +114,6 @@ export const SettingsScreen = ({ onOpenAdmin, onOpenSuperAdmin }: SettingsScreen
         const success = await updateNotifEnabled(val);
         if (success) {
             setNotifEnabled(val);
-            await AsyncStorage.setItem('notificationsEnabled', val.toString());
         } else {
             Alert.alert('Permission Denied', 'Please enable notifications in your device settings.');
         }
@@ -121,24 +144,16 @@ export const SettingsScreen = ({ onOpenAdmin, onOpenSuperAdmin }: SettingsScreen
                     setIqamahToneName(file.name);
                     setIqamahToneUri(file.uri);
                 }
-                Alert.alert('✅ Tone Set', `${file.name} will be used for ${type === 'adhan' ? 'Adhan' : 'Iqamah'} alerts.`);
+                Alert.alert('✅ Tone Set', `${file.name} will be used for ${type === 'adhan' ? 'Azaan' : 'Iqamah'} alerts.`);
             }
         } catch (err) {
             Alert.alert('Error', 'Failed to pick audio file.');
         }
     };
 
-    const toggleRamadan = async (val: boolean) => {
-        setIsRamadan(val);
-        setAutoRamadanOverride(true);
-        await AsyncStorage.setItem('isRamadan', val.toString());
-        await AsyncStorage.setItem('autoRamadanOverride', 'true');
-    };
-
-    const resetRamadanAuto = async () => {
-        setAutoRamadanOverride(false);
-        await AsyncStorage.removeItem('autoRamadanOverride');
-        Alert.alert('Reset', 'Ramadan mode will now auto-detect based on Hijri calendar.');
+    const toggleShowSahar = async (val: boolean) => {
+        setShowSahar(val);
+        await AsyncStorage.setItem('showSahar', val.toString());
     };
 
     const toggleDndPrayer = async (key: string, val: boolean) => {
@@ -149,21 +164,47 @@ export const SettingsScreen = ({ onOpenAdmin, onOpenSuperAdmin }: SettingsScreen
 
     return (
         <ScrollView style={[styles.container, { backgroundColor: colors.background }]} showsVerticalScrollIndicator={false}>
-            {/* Header */}
-            <View style={[styles.header, { backgroundColor: colors.headerBg }]}>
+            {/* Header — tap 4 times to reveal admin */}
+            <TouchableOpacity
+                activeOpacity={0.9}
+                onPress={handleHeaderTap}
+                style={[styles.header, { backgroundColor: colors.headerBg }]}
+            >
                 <Text style={[styles.headerTitle, { color: colors.headerText }]}>⚙️ {t('settings')}</Text>
+            </TouchableOpacity>
+
+            {/* Account */}
+            <View style={[styles.section, { backgroundColor: colors.surface }]}>
+                <View style={styles.sectionHeader}>
+                    <Text style={styles.sectionIcon}>👤</Text>
+                    <Text style={[styles.sectionTitle, { color: colors.text }]}>{t('account') || 'Account'}</Text>
+                </View>
+                {isAuthenticated ? (
+                    <TouchableOpacity style={[styles.adminBtn, { backgroundColor: '#3b82f6' }]} onPress={onOpenProfile}>
+                        <Text style={styles.adminBtnText}>✉️ {user?.email || t('manageAccount') || 'Manage Account'}</Text>
+                    </TouchableOpacity>
+                ) : (
+                    <>
+                        <Text style={[styles.sectionDesc, { color: colors.textSecondary }]}>
+                            {t('signInSync') || 'Sign in to sync your prayer data across devices'}
+                        </Text>
+                        <TouchableOpacity style={[styles.adminBtn, { backgroundColor: '#059669' }]} onPress={onOpenProfile}>
+                            <Text style={styles.adminBtnText}>🔐 {t('signInCreate') || 'Sign In / Create Account'}</Text>
+                        </TouchableOpacity>
+                    </>
+                )}
             </View>
 
             {/* Dark Mode */}
             <View style={[styles.section, { backgroundColor: colors.surface }]}>
                 <View style={styles.sectionHeader}>
                     <Text style={styles.sectionIcon}>{isDark ? '🌙' : '☀️'}</Text>
-                    <Text style={[styles.sectionTitle, { color: colors.text }]}>Appearance</Text>
+                    <Text style={[styles.sectionTitle, { color: colors.text }]}>{t('appearance') || 'Appearance'}</Text>
                 </View>
                 <View style={styles.settingRow}>
                     <View style={{ flex: 1 }}>
-                        <Text style={[styles.settingLabel, { color: colors.text }]} numberOfLines={2}>Dark Mode</Text>
-                        <Text style={[styles.settingHint, { color: colors.textMuted }]}>Switch between light and dark theme</Text>
+                        <Text style={[styles.settingLabel, { color: colors.text }]} numberOfLines={2}>{t('darkMode') || 'Dark Mode'}</Text>
+                        <Text style={[styles.settingHint, { color: colors.textMuted }]}>{t('themeHint') || 'Switch between light and dark theme'}</Text>
                     </View>
                     <Switch
                         value={isDark}
@@ -181,13 +222,13 @@ export const SettingsScreen = ({ onOpenAdmin, onOpenSuperAdmin }: SettingsScreen
                     <Text style={[styles.sectionTitle, { color: colors.text }]}>{t('language')}</Text>
                 </View>
                 <TouchableOpacity
-                    style={styles.settingRow}
+                    style={[styles.settingRow, { borderBottomColor: colors.borderLight }]}
                     onPress={() => setShowLangPicker(!showLangPicker)}
                 >
                     <View style={{ flex: 1 }}>
-                        <Text style={styles.settingLabel} numberOfLines={2}>{t('selectLanguage')}</Text>
+                        <Text style={[styles.settingLabel, { color: colors.text }]} numberOfLines={2}>{t('selectLanguage')}</Text>
                     </View>
-                    <Text style={styles.settingValue} numberOfLines={1}>{LANGUAGE_LABELS[language]} ▾</Text>
+                    <Text style={[styles.settingValue, { color: colors.primary }]} numberOfLines={1}>{LANGUAGE_LABELS[language]} ▾</Text>
                 </TouchableOpacity>
 
                 {showLangPicker && (
@@ -195,10 +236,10 @@ export const SettingsScreen = ({ onOpenAdmin, onOpenSuperAdmin }: SettingsScreen
                         {(Object.entries(languages) as [Language, string][]).map(([code, label]) => (
                             <TouchableOpacity
                                 key={code}
-                                style={[styles.langBtn, language === code && styles.langBtnActive]}
+                                style={[styles.langBtn, { borderColor: colors.border, backgroundColor: colors.surface }, language === code && styles.langBtnActive]}
                                 onPress={() => { setLanguage(code); setShowLangPicker(false); }}
                             >
-                                <Text style={[styles.langBtnText, language === code && styles.langBtnTextActive]}>
+                                <Text style={[styles.langBtnText, { color: colors.text }, language === code && styles.langBtnTextActive]}>
                                     {label}
                                 </Text>
                             </TouchableOpacity>
@@ -207,50 +248,29 @@ export const SettingsScreen = ({ onOpenAdmin, onOpenSuperAdmin }: SettingsScreen
                 )}
             </View>
 
-            {/* Ramadan Mode */}
+            {/* Show Sahar End */}
             <View style={[styles.section, { backgroundColor: colors.surface }]}>
                 <View style={styles.sectionHeader}>
-                    <Text style={styles.sectionIcon}>🌙</Text>
-                    <Text style={[styles.sectionTitle, { color: colors.text }]}>Ramadan Mode</Text>
+                    <Text style={styles.sectionIcon}>🍽️</Text>
+                    <Text style={[styles.sectionTitle, { color: colors.text }]}>{t('saharTime') || 'Sahar Time'}</Text>
                 </View>
                 <View style={styles.settingRow}>
                     <View style={{ flex: 1 }}>
-                        <Text style={[styles.settingLabel, { color: colors.text }]} numberOfLines={2}>Enable Ramadan Mode</Text>
+                        <Text style={[styles.settingLabel, { color: colors.text }]} numberOfLines={2}>{t('showSaharTime') || 'Show Sahar End Time'}</Text>
                         <Text style={[styles.settingHint, { color: colors.textMuted }]} numberOfLines={2}>
-                            {autoRamadanOverride ? '⚙️ Manually overridden' : '🔄 Auto-detected by Hijri calendar'}
+                            {t('saharTimeHint') || 'Display Sahar (Sehri) end time for voluntary fasting'}
                         </Text>
                     </View>
                     <Switch
-                        value={isRamadan}
-                        onValueChange={toggleRamadan}
+                        value={showSahar}
+                        onValueChange={toggleShowSahar}
                         trackColor={{ false: '#d1d5db', true: '#a7f3d0' }}
-                        thumbColor={isRamadan ? '#059669' : '#9ca3af'}
+                        thumbColor={showSahar ? '#059669' : '#9ca3af'}
                     />
                 </View>
-                {autoRamadanOverride && (
-                    <TouchableOpacity style={styles.resetBtn} onPress={resetRamadanAuto}>
-                        <Text style={styles.resetBtnText}>Reset to Auto-Detect</Text>
-                    </TouchableOpacity>
-                )}
             </View>
 
-            {/* Hijri Adjustment */}
-            <View style={[styles.section, { backgroundColor: colors.surface }]}>
-                <View style={styles.sectionHeader}>
-                    <Text style={styles.sectionIcon}>📅</Text>
-                    <Text style={[styles.sectionTitle, { color: colors.text }]}>{t('hijriAdjust')}</Text>
-                </View>
-                <Text style={[styles.sectionDesc, { color: colors.textSecondary }]}>{t('adjustMoonSighting')}</Text>
-                <View style={styles.adjRow}>
-                    <TouchableOpacity style={styles.adjBtn} onPress={() => updateHijriAdj(hijriAdj - 1)}>
-                        <Text style={styles.adjBtnText}>−</Text>
-                    </TouchableOpacity>
-                    <Text style={styles.adjValue}>{hijriAdj}</Text>
-                    <TouchableOpacity style={styles.adjBtn} onPress={() => updateHijriAdj(hijriAdj + 1)}>
-                        <Text style={styles.adjBtnText}>+</Text>
-                    </TouchableOpacity>
-                </View>
-            </View>
+
 
             {/* Notifications */}
             <View style={[styles.section, { backgroundColor: colors.surface }]}>
@@ -258,10 +278,10 @@ export const SettingsScreen = ({ onOpenAdmin, onOpenSuperAdmin }: SettingsScreen
                     <Text style={styles.sectionIcon}>🔔</Text>
                     <Text style={[styles.sectionTitle, { color: colors.text }]}>{t('adhanNotifications')}</Text>
                 </View>
-                <View style={styles.settingRow}>
+                <View style={[styles.settingRow, { borderBottomColor: colors.borderLight }]}>
                     <View style={{ flex: 1 }}>
-                        <Text style={styles.settingLabel} numberOfLines={2}>{t('enableNotifications')}</Text>
-                        <Text style={styles.settingHint} numberOfLines={2}>Adhan alerts + Iqamah 5-min reminders</Text>
+                        <Text style={[styles.settingLabel, { color: colors.text }]} numberOfLines={2}>{t('enableNotifications')}</Text>
+                        <Text style={[styles.settingHint, { color: colors.textMuted }]} numberOfLines={2}>{t('adhanNotifications') || 'Azaan alerts + Iqamah 5-min reminders'}</Text>
                     </View>
                     <Switch
                         value={notifEnabled}
@@ -272,16 +292,16 @@ export const SettingsScreen = ({ onOpenAdmin, onOpenSuperAdmin }: SettingsScreen
                 </View>
                 {notifEnabled && (
                     <>
-                        {/* Adhan Tone */}
-                        <View style={{ paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: '#f3f4f6' }}>
-                            <Text style={[styles.settingLabel, { marginBottom: 8 }]}>🔊 Adhan Tone</Text>
+                        {/* Azaan Tone */}
+                        <View style={{ paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: colors.borderLight }}>
+                            <Text style={[styles.settingLabel, { marginBottom: 8, color: colors.text }]}>🔊 {t('azaanTone') || 'Azaan Tone'}</Text>
                             <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
                                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
                                     <TouchableOpacity
-                                        style={[styles.toneOption, adhanTone === 'custom' && styles.toneOptionActive]}
+                                        style={[styles.toneOption, { borderColor: colors.border, backgroundColor: colors.surface }, adhanTone === 'custom' && styles.toneOptionActive]}
                                         onPress={() => handleToneToggle('adhan', 'custom')}
                                     >
-                                        <Text style={[styles.toneOptionText, adhanTone === 'custom' && styles.toneOptionTextActive]}>🕌 App Default</Text>
+                                        <Text style={[styles.toneOptionText, { color: colors.text }, adhanTone === 'custom' && styles.toneOptionTextActive]}>🕌 {t('appDefault') || 'App Default'}</Text>
                                     </TouchableOpacity>
                                     <TouchableOpacity onPress={() => playBundledTonePreview('adhan')} style={styles.previewBtn}>
                                         <Text style={styles.previewBtnText}>▶</Text>
@@ -289,32 +309,32 @@ export const SettingsScreen = ({ onOpenAdmin, onOpenSuperAdmin }: SettingsScreen
                                 </View>
                                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
                                     <TouchableOpacity
-                                        style={[styles.toneOption, adhanTone === 'default' && styles.toneOptionActive]}
+                                        style={[styles.toneOption, { borderColor: colors.border, backgroundColor: colors.surface }, adhanTone === 'default' && styles.toneOptionActive]}
                                         onPress={() => handleToneToggle('adhan', 'default')}
                                     >
-                                        <Text style={[styles.toneOptionText, adhanTone === 'default' && styles.toneOptionTextActive]}>📱 Device Default</Text>
+                                        <Text style={[styles.toneOptionText, { color: colors.text }, adhanTone === 'default' && styles.toneOptionTextActive]}>📱 {t('deviceDefault') || 'Device Default'}</Text>
                                     </TouchableOpacity>
                                     <TouchableOpacity onPress={() => playDefaultTonePreview()} style={styles.previewBtn}>
                                         <Text style={styles.previewBtnText}>▶</Text>
                                     </TouchableOpacity>
                                 </View>
                                 <TouchableOpacity
-                                    style={[styles.toneOption, adhanTone === 'user' && styles.toneOptionActive]}
+                                    style={[styles.toneOption, { borderColor: colors.border, backgroundColor: colors.surface }, adhanTone === 'user' && styles.toneOptionActive]}
                                     onPress={() => pickCustomTone('adhan')}
                                 >
-                                    <Text style={[styles.toneOptionText, adhanTone === 'user' && styles.toneOptionTextActive]}>📂 Pick Your Own</Text>
+                                    <Text style={[styles.toneOptionText, { color: colors.text }, adhanTone === 'user' && styles.toneOptionTextActive]}>📂 {t('pickYourOwn') || 'Pick Your Own'}</Text>
                                 </TouchableOpacity>
                             </View>
                             {adhanTone === 'user' && adhanToneName && (
                                 <View style={{ flexDirection: 'row', alignItems: 'center', marginTop: 8, gap: 8 }}>
-                                    <Text style={{ fontSize: 12, color: '#6b7280', flex: 1 }} numberOfLines={1}>🎵 {adhanToneName}</Text>
+                                    <Text style={{ fontSize: 12, color: colors.textMuted, flex: 1 }} numberOfLines={1}>🎵 {adhanToneName}</Text>
                                     {adhanToneUri && (
                                         <TouchableOpacity onPress={() => playTonePreview(adhanToneUri)} style={styles.previewBtn}>
-                                            <Text style={styles.previewBtnText}>▶ Preview</Text>
+                                            <Text style={styles.previewBtnText}>▶ {t('preview') || 'Preview'}</Text>
                                         </TouchableOpacity>
                                     )}
                                     <TouchableOpacity onPress={() => pickCustomTone('adhan')} style={styles.previewBtn}>
-                                        <Text style={styles.previewBtnText}>🔄 Change</Text>
+                                        <Text style={styles.previewBtnText}>🔄 {t('change') || 'Change'}</Text>
                                     </TouchableOpacity>
                                 </View>
                             )}
@@ -322,14 +342,14 @@ export const SettingsScreen = ({ onOpenAdmin, onOpenSuperAdmin }: SettingsScreen
 
                         {/* Iqamah Tone */}
                         <View style={{ paddingVertical: 12 }}>
-                            <Text style={[styles.settingLabel, { marginBottom: 8 }]}>🔔 Iqamah Tone</Text>
+                            <Text style={[styles.settingLabel, { marginBottom: 8, color: colors.text }]}>🔔 {t('iqamahTone') || 'Iqamah Tone'}</Text>
                             <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
                                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
                                     <TouchableOpacity
-                                        style={[styles.toneOption, iqamahTone === 'custom' && styles.toneOptionActive]}
+                                        style={[styles.toneOption, { borderColor: colors.border, backgroundColor: colors.surface }, iqamahTone === 'custom' && styles.toneOptionActive]}
                                         onPress={() => handleToneToggle('iqamah', 'custom')}
                                     >
-                                        <Text style={[styles.toneOptionText, iqamahTone === 'custom' && styles.toneOptionTextActive]}>🕌 App Default</Text>
+                                        <Text style={[styles.toneOptionText, { color: colors.text }, iqamahTone === 'custom' && styles.toneOptionTextActive]}>🕌 {t('appDefault') || 'App Default'}</Text>
                                     </TouchableOpacity>
                                     <TouchableOpacity onPress={() => playBundledTonePreview('iqamah')} style={styles.previewBtn}>
                                         <Text style={styles.previewBtnText}>▶</Text>
@@ -337,32 +357,32 @@ export const SettingsScreen = ({ onOpenAdmin, onOpenSuperAdmin }: SettingsScreen
                                 </View>
                                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
                                     <TouchableOpacity
-                                        style={[styles.toneOption, iqamahTone === 'default' && styles.toneOptionActive]}
+                                        style={[styles.toneOption, { borderColor: colors.border, backgroundColor: colors.surface }, iqamahTone === 'default' && styles.toneOptionActive]}
                                         onPress={() => handleToneToggle('iqamah', 'default')}
                                     >
-                                        <Text style={[styles.toneOptionText, iqamahTone === 'default' && styles.toneOptionTextActive]}>📱 Device Default</Text>
+                                        <Text style={[styles.toneOptionText, { color: colors.text }, iqamahTone === 'default' && styles.toneOptionTextActive]}>📱 {t('deviceDefault') || 'Device Default'}</Text>
                                     </TouchableOpacity>
                                     <TouchableOpacity onPress={() => playDefaultTonePreview()} style={styles.previewBtn}>
                                         <Text style={styles.previewBtnText}>▶</Text>
                                     </TouchableOpacity>
                                 </View>
                                 <TouchableOpacity
-                                    style={[styles.toneOption, iqamahTone === 'user' && styles.toneOptionActive]}
+                                    style={[styles.toneOption, { borderColor: colors.border, backgroundColor: colors.surface }, iqamahTone === 'user' && styles.toneOptionActive]}
                                     onPress={() => pickCustomTone('iqamah')}
                                 >
-                                    <Text style={[styles.toneOptionText, iqamahTone === 'user' && styles.toneOptionTextActive]}>📂 Pick Your Own</Text>
+                                    <Text style={[styles.toneOptionText, { color: colors.text }, iqamahTone === 'user' && styles.toneOptionTextActive]}>📂 {t('pickYourOwn') || 'Pick Your Own'}</Text>
                                 </TouchableOpacity>
                             </View>
                             {iqamahTone === 'user' && iqamahToneName && (
                                 <View style={{ flexDirection: 'row', alignItems: 'center', marginTop: 8, gap: 8 }}>
-                                    <Text style={{ fontSize: 12, color: '#6b7280', flex: 1 }} numberOfLines={1}>🎵 {iqamahToneName}</Text>
+                                    <Text style={{ fontSize: 12, color: colors.textMuted, flex: 1 }} numberOfLines={1}>🎵 {iqamahToneName}</Text>
                                     {iqamahToneUri && (
                                         <TouchableOpacity onPress={() => playTonePreview(iqamahToneUri)} style={styles.previewBtn}>
-                                            <Text style={styles.previewBtnText}>▶ Preview</Text>
+                                            <Text style={styles.previewBtnText}>▶ {t('preview') || 'Preview'}</Text>
                                         </TouchableOpacity>
                                     )}
                                     <TouchableOpacity onPress={() => pickCustomTone('iqamah')} style={styles.previewBtn}>
-                                        <Text style={styles.previewBtnText}>🔄 Change</Text>
+                                        <Text style={styles.previewBtnText}>🔄 {t('change') || 'Change'}</Text>
                                     </TouchableOpacity>
                                 </View>
                             )}
@@ -391,12 +411,12 @@ export const SettingsScreen = ({ onOpenAdmin, onOpenSuperAdmin }: SettingsScreen
                 {dndEnabled && (
                     <>
                         {/* Per-Prayer DND Toggles */}
-                        <View style={styles.perPrayerContainer}>
-                            <Text style={styles.perPrayerTitle}>DND per Prayer</Text>
+                        <View style={[styles.perPrayerContainer, { borderTopColor: colors.borderLight }]}>
+                            <Text style={[styles.perPrayerTitle, { color: colors.textMuted }]}>{t('dndPerPrayer') || 'DND per Prayer'}</Text>
                             {PRAYER_DND_LIST.map(prayer => (
                                 <View key={prayer.key} style={styles.perPrayerRow}>
-                                    <Text style={styles.perPrayerLabel}>
-                                        {prayer.emoji} {prayer.name}
+                                    <Text style={[styles.perPrayerLabel, { color: colors.text }]}>
+                                        {prayer.emoji} {t(prayer.key)}
                                     </Text>
                                     <Switch
                                         value={dndPrayers[prayer.key] !== false}
@@ -408,31 +428,31 @@ export const SettingsScreen = ({ onOpenAdmin, onOpenSuperAdmin }: SettingsScreen
                             ))}
                         </View>
 
-                        <View style={styles.settingRow}>
+                        <View style={[styles.settingRow, { borderBottomColor: colors.borderLight }]}>
                             <View style={{ flex: 1 }}>
-                                <Text style={[styles.settingLabel, { flexShrink: 1 }]} numberOfLines={2}>{t('activateDndBefore')}</Text>
+                                <Text style={[styles.settingLabel, { flexShrink: 1, color: colors.text }]} numberOfLines={2}>{t('activateDndBefore')}</Text>
                             </View>
                             <View style={styles.minuteSelector}>
                                 <TouchableOpacity onPress={() => { const v = Math.max(0, dndBefore - 1); setDndBefore(v); AsyncStorage.setItem('dndBefore', v.toString()); }}>
-                                    <Text style={styles.minBtn}>−</Text>
+                                    <Text style={[styles.minBtn, { color: colors.primary }]}>−</Text>
                                 </TouchableOpacity>
-                                <Text style={styles.minVal}>{dndBefore} {t('minutes')}</Text>
+                                <Text style={[styles.minVal, { color: colors.text }]}>{dndBefore} {t('minutes')}</Text>
                                 <TouchableOpacity onPress={() => { const v = dndBefore + 1; setDndBefore(v); AsyncStorage.setItem('dndBefore', v.toString()); }}>
-                                    <Text style={styles.minBtn}>+</Text>
+                                    <Text style={[styles.minBtn, { color: colors.primary }]}>+</Text>
                                 </TouchableOpacity>
                             </View>
                         </View>
-                        <View style={styles.settingRow}>
+                        <View style={[styles.settingRow, { borderBottomColor: colors.borderLight }]}>
                             <View style={{ flex: 1 }}>
-                                <Text style={[styles.settingLabel, { flexShrink: 1 }]} numberOfLines={2}>{t('deactivateDndAfter')}</Text>
+                                <Text style={[styles.settingLabel, { flexShrink: 1, color: colors.text }]} numberOfLines={2}>{t('deactivateDndAfter')}</Text>
                             </View>
                             <View style={styles.minuteSelector}>
                                 <TouchableOpacity onPress={() => { const v = Math.max(0, dndAfter - 1); setDndAfter(v); AsyncStorage.setItem('dndAfter', v.toString()); }}>
-                                    <Text style={styles.minBtn}>−</Text>
+                                    <Text style={[styles.minBtn, { color: colors.primary }]}>−</Text>
                                 </TouchableOpacity>
-                                <Text style={styles.minVal}>{dndAfter} {t('minutes')}</Text>
+                                <Text style={[styles.minVal, { color: colors.text }]}>{dndAfter} {t('minutes')}</Text>
                                 <TouchableOpacity onPress={() => { const v = dndAfter + 1; setDndAfter(v); AsyncStorage.setItem('dndAfter', v.toString()); }}>
-                                    <Text style={styles.minBtn}>+</Text>
+                                    <Text style={[styles.minBtn, { color: colors.primary }]}>+</Text>
                                 </TouchableOpacity>
                             </View>
                         </View>
@@ -440,20 +460,22 @@ export const SettingsScreen = ({ onOpenAdmin, onOpenSuperAdmin }: SettingsScreen
                 )}
             </View>
 
-            {/* Mosque Admin */}
-            <View style={[styles.section, { backgroundColor: colors.surface }]}>
-                <View style={styles.sectionHeader}>
-                    <Text style={styles.sectionIcon}>🕌</Text>
-                    <Text style={[styles.sectionTitle, { color: colors.text }]}>{t('mosqueAdmin')}</Text>
-                </View>
-                <Text style={[styles.sectionDesc, { color: colors.textSecondary }]}>{t('setHomeMosque')}</Text>
-                <TouchableOpacity style={styles.adminBtn} onPress={onOpenAdmin}>
-                    <Text style={styles.adminBtnText}>📋 {t('openAdminPanel')}</Text>
-                </TouchableOpacity>
-                <TouchableOpacity style={[styles.adminBtn, styles.superAdminBtn]} onPress={onOpenSuperAdmin}>
-                    <Text style={styles.adminBtnText}>🛡️ Super Admin Panel</Text>
-                </TouchableOpacity>
-            </View>
+            {/* Mosque Admin — hidden behind 4-tap gesture */}
+            {showAdmin && (
+                <Animated.View style={[styles.section, { backgroundColor: colors.surface, opacity: adminRevealAnim }]}>
+                    <View style={styles.sectionHeader}>
+                        <Text style={styles.sectionIcon}>🕌</Text>
+                        <Text style={[styles.sectionTitle, { color: colors.text }]}>{t('mosqueAdmin')}</Text>
+                    </View>
+                    <Text style={[styles.sectionDesc, { color: colors.textSecondary }]}>{t('setHomeMosque')}</Text>
+                    <TouchableOpacity style={styles.adminBtn} onPress={onOpenAdmin}>
+                        <Text style={styles.adminBtnText}>📋 {t('openAdminPanel')}</Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity style={[styles.adminBtn, styles.superAdminBtn]} onPress={onOpenSuperAdmin}>
+                        <Text style={styles.adminBtnText}>🛡️ {t('superAdmin') || 'Super Admin Panel'}</Text>
+                    </TouchableOpacity>
+                </Animated.View>
+            )}
 
             <View style={{ height: 120 }} />
         </ScrollView>
@@ -485,14 +507,6 @@ const styles = StyleSheet.create({
     langBtnText: { fontSize: 14, color: '#374151' },
     langBtnTextActive: { color: '#fff', fontWeight: '700' },
 
-    // Ramadan reset
-    resetBtn: { marginTop: 8, paddingVertical: 8, paddingHorizontal: 14, borderRadius: 10, backgroundColor: '#fef3c7', alignSelf: 'flex-start' },
-    resetBtnText: { fontSize: 13, color: '#d97706', fontWeight: '600' },
-
-    // Hijri
-    adjRow: { flexDirection: 'row', justifyContent: 'center', alignItems: 'center', gap: 20, marginTop: 12 },
-    adjBtn: { width: 44, height: 44, borderRadius: 22, backgroundColor: '#d1fae5', justifyContent: 'center', alignItems: 'center' },
-    adjBtnText: { fontSize: 22, fontWeight: '700', color: '#059669' },
     adjValue: { fontSize: 28, fontWeight: '800', color: '#1f2937', minWidth: 40, textAlign: 'center' },
 
     // Per-prayer DND

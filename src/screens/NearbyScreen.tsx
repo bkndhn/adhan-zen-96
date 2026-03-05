@@ -10,6 +10,7 @@ import { useLocations } from '../hooks/useLocations';
 import { useCustomFilters, useAllLocationFilters } from '../hooks/useCustomFilters';
 import { usePrayerTimes } from '../hooks/usePrayerTimes';
 import { useLanguage } from '../i18n/LanguageContext';
+import { useTheme } from '../theme/ThemeContext';
 import { formatTime12h } from '../utils/formatTime';
 
 interface NearbyScreenProps {
@@ -24,6 +25,7 @@ export const NearbyScreen = ({ onLocationSelect, onNavigateToHome, onMosqueDetai
     const { data: customFilters } = useCustomFilters();
     const { data: locationFilterMappings } = useAllLocationFilters();
     const { t } = useLanguage();
+    const { colors, isDark } = useTheme();
     const [search, setSearch] = useState('');
     const [userLat, setUserLat] = useState<number | null>(null);
     const [userLon, setUserLon] = useState<number | null>(null);
@@ -202,21 +204,21 @@ export const NearbyScreen = ({ onLocationSelect, onNavigateToHome, onMosqueDetai
 
     if (isLoading) {
         return (
-            <View style={styles.loadingContainer}>
-                <View style={styles.loadingCard}>
-                    <ActivityIndicator size="large" color="#059669" />
-                    <Text style={styles.loadingText}>Finding mosques...</Text>
+            <View style={[styles.loadingContainer, { backgroundColor: colors.background }]}>
+                <View style={[styles.loadingCard, { backgroundColor: colors.surface }]}>
+                    <ActivityIndicator size="large" color={colors.primary} />
+                    <Text style={[styles.loadingText, { color: colors.primary }]}>Finding mosques...</Text>
                 </View>
             </View>
         );
     }
 
     return (
-        <View style={styles.container}>
+        <View style={[styles.container, { backgroundColor: colors.background }]}>
             {/* Header */}
-            <View style={styles.header}>
-                <Text style={styles.headerTitle}>🕌 {t('nearbyMosques')}</Text>
-                <Text style={styles.headerSubtitle} numberOfLines={1}>
+            <View style={[styles.header, { backgroundColor: colors.headerBg }]}>
+                <Text style={[styles.headerTitle, { color: colors.headerText }]}>🕌 {t('nearbyMosques')}</Text>
+                <Text style={[styles.headerSubtitle, { color: colors.headerSubtext }]} numberOfLines={1}>
                     {filteredLocations.length} {t('mosquesFound')}
                     {activeFilters.size > 0 ? ` • ${activeFilters.size} filter${activeFilters.size > 1 ? 's' : ''}` : ''}
                 </Text>
@@ -232,18 +234,18 @@ export const NearbyScreen = ({ onLocationSelect, onNavigateToHome, onMosqueDetai
 
             {/* Search */}
             <View style={styles.searchContainer}>
-                <View style={styles.searchInputWrap}>
+                <View style={[styles.searchInputWrap, { backgroundColor: colors.surface }]}>
                     <Text style={styles.searchIcon}>🔍</Text>
                     <TextInput
-                        style={styles.searchInput}
+                        style={[styles.searchInput, { color: colors.text }]}
                         placeholder={t('searchMosques')}
                         value={search}
                         onChangeText={setSearch}
-                        placeholderTextColor="#9ca3af"
+                        placeholderTextColor={colors.inputPlaceholder}
                     />
                     {search.length > 0 && (
                         <TouchableOpacity onPress={() => setSearch('')}>
-                            <Text style={styles.searchClear}>✕</Text>
+                            <Text style={[styles.searchClear, { color: colors.textMuted }]}>✕</Text>
                         </TouchableOpacity>
                     )}
                 </View>
@@ -305,8 +307,8 @@ export const NearbyScreen = ({ onLocationSelect, onNavigateToHome, onMosqueDetai
 
                 {isSortingIqamah ? (
                     <View style={{ paddingVertical: 40, alignItems: 'center' }}>
-                        <ActivityIndicator size="small" color="#059669" />
-                        <Text style={{ marginTop: 8, color: '#059669' }}>Sorting by upcoming iqamah...</Text>
+                        <ActivityIndicator size="small" color={colors.primary} />
+                        <Text style={{ marginTop: 8, color: colors.primary }}>Sorting by upcoming iqamah...</Text>
                     </View>
                 ) : (
                     displayLocations.map((location, index) => {
@@ -329,17 +331,20 @@ export const NearbyScreen = ({ onLocationSelect, onNavigateToHome, onMosqueDetai
                                 onDirections={() => openDirections(location.latitude, location.longitude)}
                             />
                         );
-                    }))}
+                    }))
+                }
 
-                {!showAll && (locations?.length || 0) > 20 && (
-                    <TouchableOpacity style={styles.loadMoreBtn} onPress={() => setShowAll(true)}>
-                        <Text style={styles.loadMoreText}>Load All Mosques</Text>
-                    </TouchableOpacity>
-                )}
+                {
+                    !showAll && (locations?.length || 0) > 20 && (
+                        <TouchableOpacity style={styles.loadMoreBtn} onPress={() => setShowAll(true)}>
+                            <Text style={styles.loadMoreText}>Load All Mosques</Text>
+                        </TouchableOpacity>
+                    )
+                }
 
                 <View style={{ height: 100 }} />
-            </ScrollView>
-        </View>
+            </ScrollView >
+        </View >
     );
 };
 
@@ -349,6 +354,7 @@ const MosqueCard = ({
 }: any) => {
     const fadeAnim = useRef(new Animated.Value(0)).current;
     const { prayerTimes, nextPrayer, isRamadan } = usePrayerTimes(location.id);
+    const { colors, isDark } = useTheme();
 
     useEffect(() => {
         Animated.timing(fadeAnim, {
@@ -372,6 +378,7 @@ const MosqueCard = ({
     return (
         <Animated.View style={[
             styles.mosqueCard,
+            { backgroundColor: colors.surface },
             {
                 opacity: fadeAnim,
                 transform: [{ translateY: fadeAnim.interpolate({ inputRange: [0, 1], outputRange: [20, 0] }) }]
@@ -380,22 +387,22 @@ const MosqueCard = ({
             <TouchableOpacity onPress={onDetails} activeOpacity={0.8}>
                 <View style={styles.mosqueInfo}>
                     <View style={styles.mosqueNameRow}>
-                        <Text style={styles.mosqueName} numberOfLines={2}>{location.mosque_name}</Text>
+                        <Text style={[styles.mosqueName, { color: colors.text }]} numberOfLines={2}>{location.mosque_name}</Text>
                         {distance !== null && (
-                            <View style={styles.distanceBadge}>
-                                <Text style={styles.distanceText}>{distance.toFixed(1)} km</Text>
+                            <View style={[styles.distanceBadge, { backgroundColor: colors.primarySurface }]}>
+                                <Text style={[styles.distanceText, { color: colors.primary }]}>{distance.toFixed(1)} km</Text>
                             </View>
                         )}
                     </View>
-                    <Text style={styles.mosqueDistrict} numberOfLines={1}>📍 {location.district}</Text>
+                    <Text style={[styles.mosqueDistrict, { color: colors.textMuted }]} numberOfLines={1}>📍 {location.district}</Text>
 
                     {/* Upcoming Iqamah */}
                     {upcomingIqamah && (
-                        <View style={styles.iqamahRow}>
-                            <Text style={styles.iqamahLabel}>
+                        <View style={[styles.iqamahRow, { backgroundColor: colors.primarySurface }]}>
+                            <Text style={[styles.iqamahLabel, { color: colors.primary }]}>
                                 {isRamadan ? '🌙' : '⏰'} Next: {upcomingIqamah.name}
                             </Text>
-                            <Text style={styles.iqamahTime}>
+                            <Text style={[styles.iqamahTime, { color: colors.primary }]}>
                                 Iqamah {formatTime12h(upcomingIqamah.iqamah)}
                             </Text>
                         </View>
@@ -413,10 +420,10 @@ const MosqueCard = ({
             </TouchableOpacity>
 
             <View style={styles.mosqueActions}>
-                <TouchableOpacity style={styles.selectBtn} onPress={onSelect} activeOpacity={0.8}>
+                <TouchableOpacity style={[styles.selectBtn, { backgroundColor: colors.primary }]} onPress={onSelect} activeOpacity={0.8}>
                     <Text style={styles.selectBtnText} numberOfLines={1}>{t('selectForPrayer')}</Text>
                 </TouchableOpacity>
-                <TouchableOpacity style={styles.directionsBtn} onPress={onDirections} activeOpacity={0.8}>
+                <TouchableOpacity style={[styles.directionsBtn, { borderColor: colors.primary }]} onPress={onDirections} activeOpacity={0.8}>
                     <Text style={styles.directionsBtnText}>📍</Text>
                 </TouchableOpacity>
             </View>

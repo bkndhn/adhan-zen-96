@@ -1,9 +1,10 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
     View, Text, StyleSheet, ScrollView, TouchableOpacity,
     ActivityIndicator, Linking, Platform, Image, Dimensions, Animated, Alert,
 } from 'react-native';
 import { supabase } from '../integrations/supabase/client';
+import { useAnalytics } from '../hooks/useAnalytics';
 import { usePrayerTimes } from '../hooks/usePrayerTimes';
 import { useLocations } from '../hooks/useLocations';
 import { useLanguage } from '../i18n/LanguageContext';
@@ -24,9 +25,10 @@ export const MosqueDetailsScreen = ({ locationId, onBack, onSelectForPrayer }: M
     const { colors } = useTheme();
     const { t } = useLanguage();
     const { data: locations } = useLocations();
-    const { prayerTimes: prayers, forbiddenTimes, isLoading } = usePrayerTimes(locationId);
+    const { prayerTimes: prayers, jummahTime, extraPrayers, forbiddenTimes, isLoading, allPrayerTimes } = usePrayerTimes(locationId);
     const { data: customFilters } = useCustomFilters();
     const { data: locationFilterMappings } = useAllLocationFilters();
+    const { trackEvent } = useAnalytics();
     const [photos, setPhotos] = useState<string[]>([]);
     const [photosLoading, setPhotosLoading] = useState(false);
 
@@ -63,6 +65,8 @@ export const MosqueDetailsScreen = ({ locationId, onBack, onSelectForPrayer }: M
                 }
             })
             .finally(() => setPhotosLoading(false));
+        // Track analytics view
+        trackEvent('mosque_details_viewed', locationId);
     }, [locationId]);
 
     if (!mosque) {
@@ -93,15 +97,169 @@ export const MosqueDetailsScreen = ({ locationId, onBack, onSelectForPrayer }: M
     };
 
     const prayerIcons: Record<string, string> = {
-        fajr: '🌅', dhuhr: '☀️', asr: '🌤️', maghrib: '🌇', isha: '🌙',
-        jummah: '🕌', tarawih: '🌙', tharaweeh: '🌟', tahajjud: '🌌',
-        ishraq: '🌄', sahar_end: '🍽️', iftar: '🍽️',
+        fajr: '🌅', dhuhr: '☀️', asr: '🌤️', maghrib: '🌇', isha: '🌙', jummah: '🕌',
+        sahar_end: '🍽️', iftar: '🥘', tharaweeh: '📖', tahajjud: '🌌', ishraq: '🌅'
     };
 
     const prayerBg: Record<string, string> = {
-        fajr: '#eef2ff', dhuhr: '#fffbeb', asr: '#fff7ed', maghrib: '#fff1f2',
-        isha: '#faf5ff', jummah: '#f0fdfa', tarawih: '#faf5ff', tharaweeh: '#faf5ff',
-        tahajjud: '#f0f0ff', ishraq: '#fffff0', sahar_end: '#fffbeb', iftar: '#fffbeb',
+        fajr: '#e0f2fe', dhuhr: '#fef08a', asr: '#ffedd5',
+        maghrib: '#ffe4e6', isha: '#f3e8ff', jummah: '#ccfbf1',
+        tahajjud: '#faf5ff', ishraq: '#fff7ed'
+    };
+
+    const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+
+    const MonthlyScheduleView = ({ allPrayerTimes }: { allPrayerTimes: any[] }) => {
+        const currentMonthStr = new Date().toLocaleString('en-US', { month: 'long' });
+        const [selectedMonth, setSelectedMonth] = useState(currentMonthStr);
+        const [expanded, setExpanded] = useState(false);
+
+        // Sort logic for date ranges
+        const parseDateRange = (rangeText?: string) => {
+            if (!rangeText) return 1;
+            const pts = rangeText.split('-');
+            if (pts.length > 0 && !isNaN(parseInt(pts[0], 10))) return parseInt(pts[0], 10);
+            return 1;
+        };
+
+        const monthData = allPrayerTimes
+            .filter(t => t.month === selectedMonth)
+            .sort((a, b) => parseDateRange(a.date_range) - parseDateRange(b.date_range));
+
+        const scrollViewRef = useRef<ScrollView>(null);
+        useEffect(() => {
+            if (expanded) {
+                const mIndex = MONTHS.indexOf(selectedMonth);
+                // Rough estimate to scroll chip into view
+                scrollViewRef.current?.scrollTo({ x: mIndex * 80, animated: true });
+            }
+        }, [selectedMonth, expanded]);
+
+        if (!expanded) {
+            return (
+                <TouchableOpacity
+                    style={styles.monthlyScheduleToggleBtn}
+                    activeOpacity={0.8}
+                    onPress={() => setExpanded(true)}
+                >
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+                        <View style={styles.monthlyScheduleIconBg}>
+                            <Text style={{ fontSize: 20 }}>📅</Text>
+                        </View>
+                        <View>
+                            <Text style={{ fontWeight: '700', fontSize: 16, color: '#1f2937' }}>Monthly Timetable</Text>
+                            <Text style={{ color: '#6b7280', fontSize: 13, marginTop: 2 }}>View full schedule for all months</Text>
+                        </View>
+                    </View>
+                    <Text style={{ fontSize: 20, color: '#9ca3af' }}>›</Text>
+                </TouchableOpacity>
+            );
+        }
+
+        return (
+            <View style={styles.monthlyScheduleContainer}>
+                <View style={styles.monthlyScheduleHeader}>
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                        <Text style={{ fontSize: 20 }}>📅</Text>
+                        <Text style={{ fontSize: 18, fontWeight: '800', color: '#1f2937' }}>Monthly Schedule</Text>
+                    </View>
+                    <TouchableOpacity onPress={() => setExpanded(false)}>
+                        <Text style={{ color: '#ef4444', fontWeight: '600', padding: 4 }}>Close</Text>
+                    </TouchableOpacity>
+                </View>
+
+                {/* Month Chips */}
+                <ScrollView
+                    ref={scrollViewRef}
+                    horizontal
+                    showsHorizontalScrollIndicator={false}
+                    style={styles.monthChipScroll}
+                    contentContainerStyle={{ paddingHorizontal: 16, gap: 10 }}
+                >
+                    {MONTHS.map(m => {
+                        const hasData = allPrayerTimes.some(pt => pt.month === m);
+                        const isSelected = selectedMonth === m;
+                        return (
+                            <TouchableOpacity
+                                key={m}
+                                style={[
+                                    styles.monthChip,
+                                    isSelected ? styles.monthChipSelected : !hasData ? styles.monthChipEmpty : null
+                                ]}
+                                onPress={() => setSelectedMonth(m)}
+                            >
+                                <Text style={[
+                                    styles.monthChipText,
+                                    isSelected ? styles.monthChipTextSelected : !hasData ? styles.monthChipTextEmpty : null
+                                ]}>
+                                    {m.slice(0, 3)}
+                                </Text>
+                            </TouchableOpacity>
+                        );
+                    })}
+                </ScrollView>
+
+                <View style={{ padding: 16 }}>
+                    {monthData.length === 0 ? (
+                        <View style={{ alignItems: 'center', paddingVertical: 24, backgroundColor: '#f9fafb', borderRadius: 14 }}>
+                            <Text style={{ fontSize: 24, marginBottom: 8 }}>📭</Text>
+                            <Text style={{ color: '#6b7280', fontWeight: '500' }}>No schedule available for {selectedMonth}</Text>
+                        </View>
+                    ) : (
+                        monthData.map((pt, index) => (
+                            <View key={pt.id || index} style={styles.msCard}>
+                                <View style={styles.msCardHeader}>
+                                    <Text style={styles.msCardDateRange}>Day {pt.date_range}</Text>
+                                </View>
+                                <View style={styles.msGrid}>
+                                    <View style={styles.msCol}>
+                                        <Text style={styles.msColHeader}>Salah</Text>
+                                        <Text style={styles.msRowHeader}>🌅 Fajr</Text>
+                                        <Text style={styles.msRowHeader}>☀️ Zuhr</Text>
+                                        <Text style={styles.msRowHeader}>🌤️ Asr</Text>
+                                        <Text style={styles.msRowHeader}>🌇 Maghrib</Text>
+                                        <Text style={styles.msRowHeader}>🌙 Isha</Text>
+                                    </View>
+                                    <View style={styles.msCol}>
+                                        <Text style={styles.msColHeader}>Azaan</Text>
+                                        <Text style={styles.msRowCell}>{formatTime12h(pt.fajr_adhan)}</Text>
+                                        <Text style={styles.msRowCell}>{formatTime12h(pt.dhuhr_adhan)}</Text>
+                                        <Text style={styles.msRowCell}>{formatTime12h(pt.asr_adhan)}</Text>
+                                        <Text style={styles.msRowCell}>{formatTime12h(pt.maghrib_adhan)}</Text>
+                                        <Text style={styles.msRowCell}>{formatTime12h(pt.isha_adhan)}</Text>
+                                    </View>
+                                    <View style={styles.msCol}>
+                                        <Text style={styles.msColHeader}>Iqamah</Text>
+                                        <Text style={[styles.msRowCell, { color: '#059669', fontWeight: '700' }]}>{formatTime12h(pt.fajr_iqamah)}</Text>
+                                        <Text style={[styles.msRowCell, { color: '#059669', fontWeight: '700' }]}>{formatTime12h(pt.dhuhr_iqamah)}</Text>
+                                        <Text style={[styles.msRowCell, { color: '#059669', fontWeight: '700' }]}>{formatTime12h(pt.asr_iqamah)}</Text>
+                                        <Text style={[styles.msRowCell, { color: '#059669', fontWeight: '700' }]}>{formatTime12h(pt.maghrib_iqamah)}</Text>
+                                        <Text style={[styles.msRowCell, { color: '#059669', fontWeight: '700' }]}>{formatTime12h(pt.isha_iqamah)}</Text>
+                                    </View>
+                                </View>
+                                {pt.jummah_adhan && (
+                                    <View style={styles.msJummahRow}>
+                                        <Text style={{ fontSize: 13, fontWeight: '700', color: '#0f766e', flex: 1 }}>🕌 Jummah</Text>
+                                        <Text style={{ fontSize: 13, color: '#3b82f6', flex: 1 }}>{formatTime12h(pt.jummah_adhan)}</Text>
+                                        <Text style={{ fontSize: 13, color: '#059669', fontWeight: '700', flex: 1 }}>{formatTime12h(pt.jummah_iqamah)}</Text>
+                                    </View>
+                                )}
+                            </View>
+                        ))
+                    )}
+                </View>
+            </View>
+        );
+    };
+
+    const getTranslatedName = (prayer: any) => {
+        if (prayer.type === 'jummah') return t('jummah') || 'Jummah';
+        if (prayer.type === 'sahar_end') return t('saharEnd') || 'Sahar End';
+        if (prayer.type === 'iftar') return t('iftar') || 'Iftar';
+        if (prayer.type === 'tharaweeh') return t('tharaweeh') || 'Tharaweeh';
+        if (prayer.type === 'tahajjud') return t('tahajjud') || 'Tahajjud';
+        if (prayer.type === 'ishraq') return t('ishraq') || 'Ishraq';
+        return t(prayer.type) || prayer.name;
     };
 
     return (
@@ -118,23 +276,9 @@ export const MosqueDetailsScreen = ({ locationId, onBack, onSelectForPrayer }: M
             </View>
 
             <ScrollView style={{ flex: 1 }} showsVerticalScrollIndicator={false} contentContainerStyle={{ padding: 16, paddingBottom: 100 }}>
-                {/* Photo Gallery */}
+                {/* Photo Gallery Carousel */}
                 {photos.length > 0 && (
-                    <ScrollView
-                        horizontal
-                        showsHorizontalScrollIndicator={false}
-                        style={styles.photoGallery}
-                        contentContainerStyle={{ gap: 10 }}
-                    >
-                        {photos.map((url, idx) => (
-                            <Image
-                                key={idx}
-                                source={{ uri: url }}
-                                style={styles.photoImage}
-                                resizeMode="cover"
-                            />
-                        ))}
-                    </ScrollView>
+                    <MosquePhotoCarousel photos={photos} />
                 )}
 
                 {/* Mosque Info Card */}
@@ -163,7 +307,7 @@ export const MosqueDetailsScreen = ({ locationId, onBack, onSelectForPrayer }: M
                         if (isJummahDay && hour >= 12 && hour <= 14) estimatedPct = 0.95; // Jummah
                         else if (hour >= 18 && hour <= 20) estimatedPct = 0.70; // Maghrib/Isha
                         else if (hour >= 4 && hour <= 6) estimatedPct = 0.25; // Fajr
-                        else if (hour >= 12 && hour <= 14) estimatedPct = 0.50; // Dhuhr
+                        else if (hour >= 12 && hour <= 14) estimatedPct = 0.50; // Zuhr
                         else if (hour >= 15 && hour <= 17) estimatedPct = 0.45; // Asr
                         const estimated = Math.round(cap * estimatedPct);
                         const pctFill = Math.min(estimatedPct * 100, 100);
@@ -226,32 +370,96 @@ export const MosqueDetailsScreen = ({ locationId, onBack, onSelectForPrayer }: M
                     )}
                 </View>
 
-                {/* Prayer Times */}
-                <Text style={styles.sectionLabel}>Today's Prayer Times</Text>
-
                 {isLoading ? (
                     <View style={{ alignItems: 'center', paddingVertical: 30 }}>
                         <ActivityIndicator color="#059669" size="large" />
                         <Text style={{ color: '#9ca3af', marginTop: 12, fontSize: 14 }}>Loading prayer times...</Text>
                     </View>
-                ) : prayers && prayers.length > 0 ? (
-                    <View style={{ gap: 8 }}>
-                        {prayers.map((prayer: any, idx: number) => (
-                            <PrayerCard
-                                key={`${prayer.name}-${idx}`}
-                                prayer={prayer}
-                                icon={prayerIcons[prayer.type] || '🕐'}
-                                bgColor={prayerBg[prayer.type] || '#f9fafb'}
-                                index={idx}
-                            />
-                        ))}
-                    </View>
                 ) : (
-                    <View style={styles.emptyState}>
-                        <Text style={{ fontSize: 32, marginBottom: 8 }}>📭</Text>
-                        <Text style={styles.emptyTitle}>No prayer times available</Text>
-                        <Text style={styles.emptyText}>Prayer times for this mosque haven't been added yet</Text>
-                    </View>
+                    <>
+                        <Text style={styles.sectionLabel}>Today's Prayer Times</Text>
+                        {prayers && prayers.length > 0 ? (
+                            <View style={styles.prayerTableCard}>
+                                {/* Single Header Row */}
+                                <View style={styles.tableHeaderRow}>
+                                    <Text style={[styles.tableHeaderCol, { flex: 1.3 }]}>{t('salah') || 'Salah'}</Text>
+                                    <Text style={[styles.tableHeaderCol, { textAlign: 'center' }]}>{t('adhan') || 'Azaan'}</Text>
+                                    <Text style={[styles.tableHeaderCol, { textAlign: 'center' }]}>{t('iqamah') || 'Iqamah'}</Text>
+                                </View>
+                                {/* 5 Daily + Jummah rows */}
+                                {prayers.map((prayer: any, idx: number) => (
+                                    <View key={`${prayer.type}-${idx}`} style={[styles.tableRow, { backgroundColor: prayerBg[prayer.type] || '#f9fafb' }]}>
+                                        <View style={{ flex: 1.3, flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                                            <Text style={{ fontSize: 14 }}>{prayerIcons[prayer.type] || '🕐'}</Text>
+                                            <Text style={styles.tableRowName}>{getTranslatedName(prayer)}</Text>
+                                        </View>
+                                        <View style={{ flex: 1, alignItems: 'center' }}>
+                                            <Text style={[styles.tableRowTime, { color: '#3b82f6' }]}>{formatTime12h(prayer.adhan)}</Text>
+                                        </View>
+                                        <View style={{ flex: 1, alignItems: 'center' }}>
+                                            <Text style={[styles.tableRowTime, { color: '#059669' }]}>
+                                                {prayer.type === 'jummah' ? `${t('khutbah') || 'Khutbah'}: ${formatTime12h(prayer.iqamah)}` : formatTime12h(prayer.iqamah)}
+                                            </Text>
+                                        </View>
+                                    </View>
+                                ))}
+                                {/* Always show Jummah in mosque details (even on non-Fridays) */}
+                                {jummahTime && !prayers.some((p: any) => p.type === 'jummah') && (
+                                    <View style={[styles.tableRow, { backgroundColor: prayerBg['jummah'] || '#f0fdfa' }]}>
+                                        <View style={{ flex: 1.3, flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                                            <Text style={{ fontSize: 14 }}>🕌</Text>
+                                            <Text style={styles.tableRowName}>{t('jummah') || 'Jummah'}</Text>
+                                        </View>
+                                        <View style={{ flex: 1, alignItems: 'center' }}>
+                                            <Text style={[styles.tableRowTime, { color: '#3b82f6' }]}>{formatTime12h(jummahTime.adhan)}</Text>
+                                        </View>
+                                        <View style={{ flex: 1, alignItems: 'center' }}>
+                                            <Text style={[styles.tableRowTime, { color: '#059669' }]}>
+                                                {`${t('khutbah') || 'Khutbah'}: ${formatTime12h(jummahTime.iqamah)}`}
+                                            </Text>
+                                        </View>
+                                    </View>
+                                )}
+                                {/* Tahajjud & Ishraq */}
+                                {extraPrayers && extraPrayers.length > 0 && (
+                                    <>
+                                        <View style={styles.specialDivider}>
+                                            <Text style={styles.specialDividerText}>🌌 {t('specialPrayers') || 'Special Prayers'}</Text>
+                                        </View>
+                                        {extraPrayers.map((ep: any, idx: number) => (
+                                            <View key={`extra-${ep.type}-${idx}`} style={[styles.tableRow, { backgroundColor: prayerBg[ep.type] || '#f9fafb' }]}>
+                                                <View style={{ flex: 1.3, flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                                                    <Text style={{ fontSize: 14 }}>{prayerIcons[ep.type] || '🕐'}</Text>
+                                                    <Text style={styles.tableRowName}>{getTranslatedName(ep)}</Text>
+                                                </View>
+                                                <View style={{ flex: 1, alignItems: 'center' }}>
+                                                    <Text style={[styles.tableRowTime, { color: '#6b21a8' }]}>
+                                                        {ep.type === 'tahajjud' ? `${formatTime12h(ep.adhan)}` : formatTime12h(ep.adhan)}
+                                                    </Text>
+                                                </View>
+                                                <View style={{ flex: 1, alignItems: 'center' }}>
+                                                    <Text style={[styles.tableRowTime, { color: '#6b21a8' }]}>
+                                                        {ep.type === 'tahajjud' && ep.iqamah !== ep.adhan ? `→ ${formatTime12h(ep.iqamah)}` : '—'}
+                                                    </Text>
+                                                </View>
+                                            </View>
+                                        ))}
+                                    </>
+                                )}
+                            </View>
+                        ) : (
+                            <View style={styles.emptyState}>
+                                <Text style={{ fontSize: 32, marginBottom: 8 }}>📭</Text>
+                                <Text style={styles.emptyTitle}>No prayer times available</Text>
+                                <Text style={styles.emptyText}>Prayer times for this mosque haven't been added yet</Text>
+                            </View>
+                        )}
+
+                        {/* Full Month Schedule Toggle */}
+                        {mosque.show_month_schedule && allPrayerTimes && allPrayerTimes.length > 0 && (
+                            <MonthlyScheduleView allPrayerTimes={allPrayerTimes} />
+                        )}
+                    </>
                 )}
 
                 {/* Forbidden Times */}
@@ -270,57 +478,35 @@ export const MosqueDetailsScreen = ({ locationId, onBack, onSelectForPrayer }: M
                         </View>
                     </>
                 )}
+
+                {/* Location & Map View */}
+                <View style={{ marginTop: 20 }}>
+                    <Text style={styles.sectionLabel}>Location & Directions</Text>
+                    <TouchableOpacity
+                        style={styles.mapCard}
+                        activeOpacity={0.8}
+                        onPress={openDirections}
+                    >
+                        <Image
+                            source={{ uri: `https://static-maps.yandex.ru/1.x/?lang=en-US&ll=${mosque.longitude},${mosque.latitude}&z=15&l=map&size=600,300&pt=${mosque.longitude},${mosque.latitude},pm2rdm` }}
+                            style={styles.mapImage}
+                        />
+                        <View style={styles.mapActionRow}>
+                            <View style={{ flex: 1 }}>
+                                <Text style={styles.mapAddressName}>{mosque.district}</Text>
+                                <Text style={styles.mapAddressDist}>Tap to open in Maps</Text>
+                            </View>
+                            <View style={styles.mapDirectionBtn}>
+                                <Text style={{ fontSize: 20 }}>📍</Text>
+                            </View>
+                        </View>
+                    </TouchableOpacity>
+                </View>
             </ScrollView>
         </View>
     );
 };
 
-const PrayerCard = ({ prayer, icon, bgColor, index }: any) => {
-    const fadeAnim = React.useRef(new Animated.Value(0)).current;
-
-    React.useEffect(() => {
-        Animated.timing(fadeAnim, {
-            toValue: 1,
-            duration: 350,
-            delay: index * 50,
-            useNativeDriver: true,
-        }).start();
-    }, []);
-
-    return (
-        <Animated.View style={[
-            styles.prayerCard,
-            { backgroundColor: bgColor },
-            prayer.isNext && styles.nextPrayer,
-            { opacity: fadeAnim, transform: [{ translateY: fadeAnim.interpolate({ inputRange: [0, 1], outputRange: [10, 0] }) }] }
-        ]}>
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                <Text style={{ fontSize: 18 }}>{icon}</Text>
-                <View>
-                    <Text style={styles.prayerNameText}>{prayer.name}</Text>
-                    {prayer.isNext && <Text style={styles.nextBadge}>NEXT ▶</Text>}
-                </View>
-            </View>
-            {prayer.timeOnly ? (
-                <View style={{ alignItems: 'center' }}>
-                    <Text style={styles.timeLabel}>Time</Text>
-                    <Text style={[styles.timeValue, { color: '#059669' }]}>{formatTime12h(prayer.adhan)}</Text>
-                </View>
-            ) : (
-                <View style={{ flexDirection: 'row', gap: 20 }}>
-                    <View style={{ alignItems: 'center' }}>
-                        <Text style={styles.timeLabel}>Adhan</Text>
-                        <Text style={[styles.timeValue, { color: '#3b82f6' }]}>{formatTime12h(prayer.adhan)}</Text>
-                    </View>
-                    <View style={{ alignItems: 'center' }}>
-                        <Text style={styles.timeLabel}>Iqamah</Text>
-                        <Text style={[styles.timeValue, { color: '#059669' }]}>{formatTime12h(prayer.iqamah)}</Text>
-                    </View>
-                </View>
-            )}
-        </Animated.View>
-    );
-};
 
 const Badge = ({ icon, label, color }: { icon: string; label: string; color: string }) => (
     <View style={[styles.badge, { backgroundColor: color }]}>
@@ -336,7 +522,6 @@ const styles = StyleSheet.create({
 
     // Photos
     photoGallery: { marginBottom: 16 },
-    photoImage: { width: SCREEN_WIDTH * 0.65, height: 180, borderRadius: 16, backgroundColor: '#e5e7eb' },
 
     // Info Card
     infoCard: { borderRadius: 22, padding: 24, marginBottom: 20, alignItems: 'center', backgroundColor: '#fff', elevation: 4, shadowColor: '#000', shadowOffset: { width: 0, height: 3 }, shadowOpacity: 0.08, shadowRadius: 10 },
@@ -365,11 +550,15 @@ const styles = StyleSheet.create({
 
     sectionLabel: { fontSize: 18, fontWeight: '800', marginBottom: 12, color: '#1f2937', letterSpacing: 0.3 },
 
-    // Prayer Card
-    prayerCard: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', borderRadius: 16, paddingHorizontal: 16, paddingVertical: 14 },
-    nextPrayer: { borderWidth: 2, borderColor: '#059669' },
-    prayerNameText: { fontSize: 15, fontWeight: '700', color: '#374151' },
-    nextBadge: { fontSize: 9, fontWeight: '800', color: '#059669', marginTop: 2, letterSpacing: 0.5 },
+    // Prayer Table
+    prayerTableCard: { backgroundColor: '#fff', borderRadius: 18, padding: 16, elevation: 4, shadowColor: '#000', shadowOffset: { width: 0, height: 3 }, shadowOpacity: 0.08, shadowRadius: 10 },
+    tableHeaderRow: { flexDirection: 'row', paddingVertical: 8, borderBottomWidth: 2, borderBottomColor: '#d1d5db', marginBottom: 4 },
+    tableHeaderCol: { flex: 1, fontSize: 11, fontWeight: '700', color: '#9ca3af', textTransform: 'uppercase', letterSpacing: 0.5 },
+    tableRow: { flexDirection: 'row', paddingVertical: 14, borderBottomWidth: 1, borderBottomColor: '#e5e7eb', alignItems: 'center', borderRadius: 10, paddingHorizontal: 8, marginBottom: 2 },
+    tableRowName: { fontSize: 15, fontWeight: '700', color: '#374151' },
+    tableRowTime: { fontSize: 15, fontWeight: '600' },
+    specialDivider: { paddingVertical: 10, marginTop: 6, borderTopWidth: 1, borderTopColor: '#e9d5ff' },
+    specialDividerText: { fontSize: 13, fontWeight: '700', color: '#6b21a8', letterSpacing: 0.5 },
     timeLabel: { fontSize: 10, color: '#9ca3af', fontWeight: '600', marginBottom: 2 },
     timeValue: { fontSize: 15, fontWeight: '700' },
 
@@ -381,4 +570,113 @@ const styles = StyleSheet.create({
     // Forbidden
     forbiddenCard: { borderRadius: 16, borderWidth: 1.5, borderColor: '#fde68a', backgroundColor: '#fffbeb', padding: 16, gap: 10 },
     forbiddenRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+
+    // Map View
+    mapCard: { borderRadius: 18, backgroundColor: '#fff', overflow: 'hidden', elevation: 4, shadowColor: '#000', shadowOffset: { width: 0, height: 3 }, shadowOpacity: 0.08, shadowRadius: 10, marginTop: 4 },
+    mapImage: { width: '100%', height: 180, backgroundColor: '#e5e7eb' },
+    mapActionRow: { flexDirection: 'row', alignItems: 'center', padding: 16 },
+    mapAddressName: { fontSize: 16, fontWeight: '700', color: '#1f2937' },
+    mapAddressDist: { fontSize: 13, color: '#6b7280', marginTop: 2 },
+    mapDirectionBtn: { width: 44, height: 44, borderRadius: 22, backgroundColor: '#f0fdf4', alignItems: 'center', justifyContent: 'center' },
+
+    // Monthly Schedule
+    monthlyScheduleToggleBtn: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', backgroundColor: '#fff', padding: 16, borderRadius: 18, elevation: 4, shadowColor: '#000', shadowOffset: { width: 0, height: 3 }, shadowOpacity: 0.08, shadowRadius: 10, marginTop: 20 },
+    monthlyScheduleIconBg: { width: 48, height: 48, borderRadius: 14, backgroundColor: '#fef3c7', alignItems: 'center', justifyContent: 'center' },
+    monthlyScheduleContainer: { backgroundColor: '#fff', borderRadius: 18, marginTop: 20, elevation: 4, shadowColor: '#000', shadowOffset: { width: 0, height: 3 }, shadowOpacity: 0.08, shadowRadius: 10, overflow: 'hidden' },
+    monthlyScheduleHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', padding: 16, borderBottomWidth: 1, borderBottomColor: '#f3f4f6' },
+    monthChipScroll: { borderBottomWidth: 1, borderBottomColor: '#f3f4f6' },
+    monthChip: { paddingHorizontal: 20, paddingVertical: 14, borderBottomWidth: 3, borderBottomColor: 'transparent' },
+    monthChipSelected: { borderBottomColor: '#059669' },
+    monthChipEmpty: { opacity: 0.5 },
+    monthChipText: { fontSize: 14, fontWeight: '600', color: '#4b5563' },
+    monthChipTextSelected: { color: '#059669', fontWeight: '800' },
+    monthChipTextEmpty: { color: '#9ca3af' },
+
+    msCard: { backgroundColor: '#fff', borderWidth: 1, borderColor: '#e5e7eb', borderRadius: 16, overflow: 'hidden', marginBottom: 16 },
+    msCardHeader: { backgroundColor: '#f9fafb', paddingHorizontal: 16, paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: '#e5e7eb' },
+    msCardDateRange: { fontSize: 14, fontWeight: '700', color: '#1f2937' },
+    msGrid: { flexDirection: 'row', paddingHorizontal: 16, paddingVertical: 12 },
+    msCol: { flex: 1, gap: 10 },
+    msColHeader: { fontSize: 11, fontWeight: '700', color: '#9ca3af', textTransform: 'uppercase', marginBottom: 4 },
+    msRowHeader: { fontSize: 13, fontWeight: '600', color: '#4b5563', height: 20 },
+    msRowCell: { fontSize: 13, color: '#374151', height: 20 },
+    msJummahRow: { flexDirection: 'row', backgroundColor: '#f0fdfa', paddingHorizontal: 16, paddingVertical: 12, borderTopWidth: 1, borderTopColor: '#ccfbf1' },
 });
+
+// Image Carousel Component
+const MosquePhotoCarousel = ({ photos }: { photos: string[] }) => {
+    const scrollViewRef = useRef<ScrollView>(null);
+    const [activeIndex, setActiveIndex] = useState(0);
+
+    // Auto-scroll effect
+    useEffect(() => {
+        if (photos.length <= 1) return;
+
+        const scrollWidth = SCREEN_WIDTH - 32; // Full width minus container padding
+        const interval = setInterval(() => {
+            const nextIndex = (activeIndex + 1) % photos.length;
+            scrollViewRef.current?.scrollTo({ x: nextIndex * scrollWidth, animated: true });
+            setActiveIndex(nextIndex);
+        }, 3000); // Change image every 3 seconds
+
+        return () => clearInterval(interval);
+    }, [activeIndex, photos.length]);
+
+    const handleScroll = (event: any) => {
+        const scrollPosition = event.nativeEvent.contentOffset.x;
+        const scrollWidth = SCREEN_WIDTH - 32;
+        const index = Math.round(scrollPosition / scrollWidth);
+        setActiveIndex(index);
+    };
+
+    const containerStyle = {
+        width: SCREEN_WIDTH - 32, // Match the padding of the parent ScrollView container
+        height: 220,
+        borderRadius: 16,
+        overflow: 'hidden' as const,
+        marginBottom: 20,
+        backgroundColor: '#e5e7eb',
+    };
+
+    return (
+        <View style={containerStyle}>
+            <ScrollView
+                ref={scrollViewRef}
+                horizontal
+                pagingEnabled
+                showsHorizontalScrollIndicator={false}
+                onMomentumScrollEnd={handleScroll}
+                style={{ flex: 1 }}
+            >
+                {photos.map((url, idx) => (
+                    <Image
+                        key={idx}
+                        source={{ uri: url }}
+                        style={{ width: SCREEN_WIDTH - 32, height: 220, backgroundColor: '#e5e7eb' }}
+                        resizeMode="cover"
+                    />
+                ))}
+            </ScrollView>
+
+            {/* Pagination Dots */}
+            {photos.length > 1 && (
+                <View style={{
+                    position: 'absolute', bottom: 12, left: 0, right: 0,
+                    flexDirection: 'row', justifyContent: 'center', gap: 6,
+                }}>
+                    {photos.map((_, idx) => (
+                        <View
+                            key={idx}
+                            style={{
+                                width: activeIndex === idx ? 20 : 8,
+                                height: 8,
+                                borderRadius: 4,
+                                backgroundColor: activeIndex === idx ? 'white' : 'rgba(255,255,255,0.5)',
+                            }}
+                        />
+                    ))}
+                </View>
+            )}
+        </View>
+    );
+};

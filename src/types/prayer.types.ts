@@ -14,6 +14,7 @@ export interface Location {
     mosque_capacity?: string;
     admin_username?: string;
     is_paused?: boolean;
+    show_month_schedule?: boolean;
     created_at?: string;
     updated_at?: string;
 }

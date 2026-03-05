@@ -2,13 +2,15 @@ import { useState, useEffect, useMemo } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { supabase } from '../integrations/supabase/client';
 import { getPrayerDataFromCache, setPrayerDataInCache } from '../utils/prayerCache';
+import { getOfflinePrayerData } from '../utils/offlineCache';
+import { useAppSettings } from './useAppSettings';
 import type { Prayer, ForbiddenTime } from '../types/prayer.types';
 
 export const usePrayerTimes = (locationId?: string, selectedDate?: Date, hijriMonth?: number) => {
-    const [isRamadan, setIsRamadan] = useState(false);
+    const { isRamadan } = useAppSettings();
     const [showSahar, setShowSahar] = useState(false);
-    const [autoRamadanOverride, setAutoRamadanOverride] = useState(false);
     const [prayerTimesData, setPrayerTimesData] = useState<any>(null);
+    const [allPrayerTimes, setAllPrayerTimes] = useState<any[]>([]); // New state for full yearly schedule
     const [isLoading, setIsLoading] = useState(true);
 
     // Load initial state from AsyncStorage
@@ -16,39 +18,9 @@ export const usePrayerTimes = (locationId?: string, selectedDate?: Date, hijriMo
         const loadState = async () => {
             const savedSaharMode = await AsyncStorage.getItem('showSahar');
             if (savedSaharMode !== null) setShowSahar(savedSaharMode === 'true');
-
-            const savedAutoOverrideFlag = await AsyncStorage.getItem('autoRamadanOverride');
-            setAutoRamadanOverride(savedAutoOverrideFlag === 'true');
-
-            const savedRamadanMode = await AsyncStorage.getItem('isRamadan');
-            if (savedRamadanMode !== null) setIsRamadan(savedRamadanMode === 'true');
         };
         loadState();
     }, []);
-
-    // Ramadan auto-detection
-    useEffect(() => {
-        if (hijriMonth === undefined || hijriMonth === null) return;
-
-        const checkAutoDetect = async () => {
-            const savedAutoOverrideFlag = await AsyncStorage.getItem('autoRamadanOverride');
-            const hasOverride = savedAutoOverrideFlag === 'true';
-
-            if (hijriMonth === 9) {
-                if (!hasOverride) {
-                    setIsRamadan(true);
-                    await AsyncStorage.setItem('isRamadan', 'true');
-                }
-                return;
-            }
-
-            if (hasOverride) return;
-
-            setIsRamadan(false);
-            await AsyncStorage.setItem('isRamadan', 'false');
-        };
-        checkAutoDetect();
-    }, [hijriMonth]);
 
     const targetDate = selectedDate || new Date();
 
@@ -65,22 +37,30 @@ export const usePrayerTimes = (locationId?: string, selectedDate?: Date, hijriMo
             const currentMonth = targetDate.toLocaleString('en-US', { month: 'long' });
 
             try {
+                // Fetch ALL prayer times for this location to support the 12-month schedule view
                 const { data, error } = await supabase
                     .from('prayer_times')
                     .select('*')
                     .eq('location_id', locationId)
-                    .eq('month', currentMonth);
+                    // We need all months, so remove the .eq('month', currentMonth) filter
+                    // We'll still extract the matching record for TODAY
+                    ;
 
                 if (error) throw error;
 
                 if (data && data.length > 0) {
-                    setPrayerDataInCache(locationId, currentMonth, data);
+                    setAllPrayerTimes(data);
+                    // Legacy cache still expects monthly chunks, but we can just cache the current month's slice
+                    const currentMonthData = data.filter((d: any) => d.month === currentMonth);
+                    setPrayerDataInCache(locationId, currentMonth, currentMonthData);
+                } else {
+                    setAllPrayerTimes([]);
                 }
 
                 const matchingRecord = data?.find((record: any) => {
                     const dateRange = record.date_range;
                     const rangeMatch = dateRange.match(/(\d+)-(\d+)/);
-                    if (rangeMatch) {
+                    if (rangeMatch && record.month === currentMonth) {
                         const startDay = parseInt(rangeMatch[1]);
                         const endDay = parseInt(rangeMatch[2]);
                         return currentDay >= startDay && currentDay <= endDay;
@@ -120,7 +100,7 @@ export const usePrayerTimes = (locationId?: string, selectedDate?: Date, hijriMo
 
         const isFriday = targetDate.getDay() === 5;
 
-        return [
+        const result: Prayer[] = [
             {
                 name: 'Fajr', type: 'fajr',
                 adhan: prayerTimesData.fajr_adhan || '5:00',
@@ -155,7 +135,65 @@ export const usePrayerTimes = (locationId?: string, selectedDate?: Date, hijriMo
                     : prayerTimesData.isha_iqamah || '8:30'
             }
         ];
+        return result;
     }, [prayerTimesData, isRamadan, targetDate]);
+
+    // All prayers for notifications (includes both Zuhr and Jummah)
+    const notificationPrayers = useMemo(() => {
+        if (!prayerTimesData) return [];
+        const result = [
+            {
+                name: 'Fajr', type: 'fajr',
+                adhan: prayerTimesData.fajr_adhan,
+                iqamah: isRamadan && prayerTimesData.fajr_ramadan_iqamah
+                    ? prayerTimesData.fajr_ramadan_iqamah
+                    : prayerTimesData.fajr_iqamah || '5:30'
+            },
+            {
+                name: 'Zuhr', type: 'dhuhr',
+                adhan: prayerTimesData.dhuhr_adhan,
+                iqamah: prayerTimesData.dhuhr_iqamah || '1:00'
+            },
+            {
+                name: 'Jummah', type: 'jummah',
+                adhan: prayerTimesData.jummah_adhan || prayerTimesData.dhuhr_adhan || '12:30',
+                iqamah: prayerTimesData.jummah_iqamah || prayerTimesData.dhuhr_iqamah || '1:00'
+            },
+            {
+                name: 'Asr', type: 'asr',
+                adhan: prayerTimesData.asr_adhan,
+                iqamah: prayerTimesData.asr_iqamah || '5:00'
+            },
+            {
+                name: 'Maghrib', type: 'maghrib',
+                adhan: isRamadan && prayerTimesData.maghrib_ramadan_adhan
+                    ? prayerTimesData.maghrib_ramadan_adhan
+                    : prayerTimesData.maghrib_adhan,
+                iqamah: isRamadan && prayerTimesData.maghrib_ramadan_iqamah
+                    ? prayerTimesData.maghrib_ramadan_iqamah
+                    : prayerTimesData.maghrib_iqamah || '6:15'
+            },
+            {
+                name: 'Isha', type: 'isha',
+                adhan: prayerTimesData.isha_adhan,
+                iqamah: isRamadan && prayerTimesData.isha_ramadan_iqamah
+                    ? prayerTimesData.isha_ramadan_iqamah
+                    : prayerTimesData.isha_iqamah || '8:30'
+            }
+        ];
+        return result.filter(p => p.adhan);
+    }, [prayerTimesData, isRamadan]);
+
+    // Jummah time — always available when data exists (used by MosqueDetailsScreen regardless of day)
+    const jummahTime: Prayer | null = useMemo(() => {
+        if (!prayerTimesData) return null;
+        if (!prayerTimesData.jummah_adhan && !prayerTimesData.jummah_iqamah) return null;
+        return {
+            name: 'Jummah', type: 'jummah',
+            adhan: prayerTimesData.jummah_adhan || prayerTimesData.dhuhr_adhan || '12:30',
+            iqamah: prayerTimesData.jummah_iqamah || prayerTimesData.dhuhr_iqamah || '1:00'
+        };
+    }, [prayerTimesData]);
 
     // Ramadan-specific entries (Sahar End, Iftar, Tharaweeh) — separate card
     const ramadanEntries: Prayer[] = useMemo(() => {
@@ -173,23 +211,12 @@ export const usePrayerTimes = (locationId?: string, selectedDate?: Date, hijriMo
         return entries;
     }, [prayerTimesData, isRamadan]);
 
-    // Extra prayers: Ishraq and Tahajjud — separate card
+    // Extra prayers: Tahajjud and Ishraq — separate card (Tahajjud left, Ishraq right)
     const extraPrayers: Prayer[] = useMemo(() => {
         if (!prayerTimesData) return [];
         const extras: Prayer[] = [];
 
-        // Ishraq = sunrise + 15 min
-        if (prayerTimesData.sun_rise) {
-            const srParts = prayerTimesData.sun_rise.split(':');
-            if (srParts.length >= 2) {
-                let ih = parseInt(srParts[0]);
-                let im = parseInt(srParts[1]) + 15;
-                if (im >= 60) { ih++; im -= 60; }
-                extras.push({ name: 'Ishraq', type: 'ishraq', timeOnly: true, adhan: `${ih}:${im < 10 ? '0' + im : im}`, iqamah: `${ih}:${im < 10 ? '0' + im : im}` });
-            }
-        }
-
-        // Tahajjud = last third of night
+        // Tahajjud = last third of night (shown first / left)
         if (prayerTimesData.isha_adhan && prayerTimesData.fajr_adhan) {
             const ishaParts = prayerTimesData.isha_adhan.split(':');
             const fajrParts = prayerTimesData.fajr_adhan.split(':');
@@ -205,6 +232,17 @@ export const usePrayerTimes = (locationId?: string, selectedDate?: Date, hijriMo
             }
         }
 
+        // Ishraq = sunrise + 15 min (shown second / right)
+        if (prayerTimesData.sun_rise) {
+            const srParts = prayerTimesData.sun_rise.split(':');
+            if (srParts.length >= 2) {
+                let ih = parseInt(srParts[0]);
+                let im = parseInt(srParts[1]) + 15;
+                if (im >= 60) { ih++; im -= 60; }
+                extras.push({ name: 'Ishraq', type: 'ishraq', timeOnly: true, adhan: `${ih}:${im < 10 ? '0' + im : im}`, iqamah: `${ih}:${im < 10 ? '0' + im : im}` });
+            }
+        }
+
         return extras;
     }, [prayerTimesData]);
 
@@ -217,25 +255,52 @@ export const usePrayerTimes = (locationId?: string, selectedDate?: Date, hijriMo
         ];
     }, [prayerTimesData]);
 
+    // currentPrayer: prayer whose adhan has passed but iqamah hasn't started yet
+    const currentPrayer = useMemo(() => {
+        if (prayerTimes.length === 0) return null;
+        const now = new Date();
+        const currentTime = now.getHours() * 60 + now.getMinutes();
+
+        for (let i = prayerTimes.length - 1; i >= 0; i--) {
+            const prayer = prayerTimes[i];
+            const [ah, am] = prayer.adhan.split(':').map(Number);
+            const [ih, im] = prayer.iqamah.split(':').map(Number);
+            const adhanMin = ah * 60 + am;
+            const iqamahMin = ih * 60 + im;
+            // Adhan has passed AND iqamah hasn't finished yet
+            if (adhanMin <= currentTime && currentTime < iqamahMin) {
+                return prayer;
+            }
+        }
+        return null;
+    }, [prayerTimes]);
+
+    // nextPrayer: first prayer whose iqamah hasn't passed yet (and isn't "current")
     const nextPrayer = useMemo(() => {
         if (prayerTimes.length === 0) return null;
         const now = new Date();
         const currentTime = now.getHours() * 60 + now.getMinutes();
 
         for (const prayer of prayerTimes) {
-            const timeStr = prayer.adhan.split(':');
-            const hours = parseInt(timeStr[0], 10);
-            const minutes = parseInt(timeStr[1], 10);
-            const prayerTime = hours * 60 + minutes;
-            if (prayerTime > currentTime) return prayer;
+            const [ih, im] = prayer.iqamah.split(':').map(Number);
+            const iqamahMin = ih * 60 + im;
+            // The prayer is "next" if its iqamah is still in the future
+            if (iqamahMin > currentTime) {
+                // If this prayer is the current one (adhan passed, iqamah pending), skip to next
+                if (currentPrayer && currentPrayer.type === prayer.type) continue;
+                return prayer;
+            }
         }
-        return prayerTimes[0] || null;
-    }, [prayerTimes]);
+        return prayerTimes[0] || null; // Wrap to first prayer (tomorrow)
+    }, [prayerTimes, currentPrayer]);
 
     const timeUntilNext = useMemo(() => {
-        if (!nextPrayer) return null;
+        // Show countdown to current prayer's iqamah if there's a current prayer,
+        // otherwise show countdown to next prayer's adhan
+        const target = currentPrayer || nextPrayer;
+        if (!target) return null;
         const now = new Date();
-        const timeStr = nextPrayer.adhan.split(':');
+        const timeStr = currentPrayer ? target.iqamah.split(':') : target.adhan.split(':');
         const hours = parseInt(timeStr[0], 10);
         const minutes = parseInt(timeStr[1], 10);
 
@@ -248,27 +313,7 @@ export const usePrayerTimes = (locationId?: string, selectedDate?: Date, hijriMo
         const minutesLeft = Math.floor((diff % (1000 * 60 * 60)) / (1000 * 60));
 
         return hoursLeft > 0 ? `${hoursLeft}h ${minutesLeft}m` : `${minutesLeft}m`;
-    }, [nextPrayer]);
-
-    const toggleRamadan = async () => {
-        const newState = !isRamadan;
-        setIsRamadan(newState);
-        await AsyncStorage.setItem('isRamadan', newState.toString());
-        setAutoRamadanOverride(true);
-        await AsyncStorage.setItem('autoRamadanOverride', 'true');
-    };
-
-    const resetAutoRamadan = async () => {
-        setAutoRamadanOverride(false);
-        await AsyncStorage.removeItem('autoRamadanOverride');
-        if (hijriMonth === 9) {
-            setIsRamadan(true);
-            await AsyncStorage.setItem('isRamadan', 'true');
-        } else {
-            setIsRamadan(false);
-            await AsyncStorage.setItem('isRamadan', 'false');
-        }
-    };
+    }, [currentPrayer, nextPrayer]);
 
     const toggleSahar = async () => {
         const newState = !showSahar;
@@ -304,8 +349,9 @@ export const usePrayerTimes = (locationId?: string, selectedDate?: Date, hijriMo
     };
 
     return {
-        prayerTimes, ramadanEntries, extraPrayers, nextPrayer, timeUntilNext, forbiddenTimes, prayerTimesData,
-        isRamadan, toggleRamadan, resetAutoRamadan, autoRamadanOverride,
+        prayerTimes, jummahTime, notificationPrayers, ramadanEntries, extraPrayers, currentPrayer, nextPrayer, timeUntilNext, forbiddenTimes, prayerTimesData,
+        allPrayerTimes, // Export the full list for MosqueDetailsScreen
+        isRamadan,
         showSahar, toggleSahar, saharTime: prayerTimesData?.sahar_end,
         isLoading, refetch,
     };

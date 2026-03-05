@@ -54,8 +54,7 @@
         "expo-notifications",
         {
           "sounds": [
-            "./assets/sounds/hayya_lasala.wav",
-            "./assets/sounds/hayya_lalfalah.wav"
+            "./assets/sounds/azaan_default.mp3"
           ]
         }
       ],
@@ -64,7 +63,10 @@
         {
           "microphonePermission": false
         }
-      ]
+      ],
+      "expo-background-fetch",
+      "expo-task-manager",
+      "./plugins/withDndModule"
     ],
     "extra": {
       "eas": {

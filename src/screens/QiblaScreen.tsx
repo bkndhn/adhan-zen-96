@@ -1,5 +1,5 @@
-import React, { useState, useEffect, useRef } from 'react';
-import { View, Text, StyleSheet, Animated, Easing, Dimensions } from 'react-native';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
+import { View, Text, StyleSheet, Animated, Easing, Dimensions, AppState, Platform } from 'react-native';
 import * as Location from 'expo-location';
 import * as Haptics from 'expo-haptics';
 import { Magnetometer } from 'expo-sensors';
@@ -18,6 +18,25 @@ const calculateDistanceToMecca = (lat: number, lon: number): number => {
     return EARTH_RADIUS_KM * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
 };
 
+/**
+ * Calculate Qibla bearing from a given location to Mecca
+ * Uses the correct great-circle initial bearing formula:
+ *   θ = atan2(sin(Δλ)·cos(φ₂), cos(φ₁)·sin(φ₂) − sin(φ₁)·cos(φ₂)·cos(Δλ))
+ */
+const calculateQiblaBearing = (lat: number, lon: number): number => {
+    const lat1 = lat * (Math.PI / 180);
+    const lat2 = MECCA_LAT * (Math.PI / 180);
+    const deltaLon = (MECCA_LON - lon) * (Math.PI / 180);
+
+    const y = Math.sin(deltaLon) * Math.cos(lat2);
+    const x = Math.cos(lat1) * Math.sin(lat2) - Math.sin(lat1) * Math.cos(lat2) * Math.cos(deltaLon);
+    const bearing = Math.atan2(y, x);
+    return ((bearing * (180 / Math.PI)) + 360) % 360;
+};
+
+// Low-pass filter coefficient (0 = ignore new data, 1 = no smoothing)
+const ALPHA = 0.15;
+
 export const QiblaScreen = () => {
     const { t } = useLanguage();
     const [heading, setHeading] = useState(0);
@@ -26,10 +45,21 @@ export const QiblaScreen = () => {
     const [userLon, setUserLon] = useState<number | null>(null);
     const [distanceToMecca, setDistanceToMecca] = useState<number | null>(null);
     const [wasAligned, setWasAligned] = useState(false);
-    const rotateAnim = useRef(new Animated.Value(0)).current;
+    const [sensorAvailable, setSensorAvailable] = useState<boolean | null>(null);
+    const [sensorError, setSensorError] = useState<string | null>(null);
+    const compassRotateAnim = useRef(new Animated.Value(0)).current;
+    const arrowRotateAnim = useRef(new Animated.Value(0)).current;
     const glowAnim = useRef(new Animated.Value(0)).current;
     const pulseAnim = useRef(new Animated.Value(1)).current;
     const arrowGlowAnim = useRef(new Animated.Value(0.6)).current;
+    const lastCompassAngle = useRef(0);
+    const lastArrowAngle = useRef(0);
+    // Low-pass filter state for magnetometer
+    const filteredX = useRef(0);
+    const filteredY = useRef(0);
+    const filteredZ = useRef(0);
+    const isFirstReading = useRef(true);
+    const subscriptionRef = useRef<any>(null);
 
     useEffect(() => {
         (async () => {
@@ -43,29 +73,102 @@ export const QiblaScreen = () => {
         })();
     }, []);
 
+    // Calculate Qibla direction using the correct great-circle formula
     useEffect(() => {
         if (userLat === null || userLon === null) return;
-        const lat1 = userLat * (Math.PI / 180);
-        const lat2 = MECCA_LAT * (Math.PI / 180);
-        const deltaLon = (MECCA_LON - userLon) * (Math.PI / 180);
-        const y = Math.sin(deltaLon);
-        const x = Math.cos(lat1) * Math.tan(lat2) - Math.sin(lat1) * Math.cos(deltaLon);
-        const bearing = Math.atan2(y, x);
-        const direction = ((bearing * (180 / Math.PI)) + 360) % 360;
-        setQiblaDirection(Math.round(direction * 10) / 10);
+        const bearing = calculateQiblaBearing(userLat, userLon);
+        setQiblaDirection(Math.round(bearing * 10) / 10);
     }, [userLat, userLon]);
 
-    useEffect(() => {
-        const subscription = Magnetometer.addListener((data) => {
-            const { x, y } = data;
-            let angle = Math.atan2(y, x) * (180 / Math.PI);
-            angle = (angle + 360) % 360;
-            const compassHeading = (360 - angle + 90) % 360;
-            setHeading(compassHeading);
-        });
-        Magnetometer.setUpdateInterval(100);
-        return () => subscription.remove();
+    // Start/stop magnetometer subscription
+    const startMagnetometer = useCallback(async () => {
+        try {
+            // Check availability first
+            const available = await Magnetometer.isAvailableAsync();
+            setSensorAvailable(available);
+
+            if (!available) {
+                setSensorError('Magnetometer sensor not available on this device');
+                return;
+            }
+
+            // Remove any existing subscription
+            if (subscriptionRef.current) {
+                subscriptionRef.current.remove();
+                subscriptionRef.current = null;
+            }
+
+            // Set update interval BEFORE subscribing
+            Magnetometer.setUpdateInterval(100);
+
+            // Reset filter state for fresh readings
+            isFirstReading.current = true;
+
+            // Subscribe to magnetometer data
+            const subscription = Magnetometer.addListener((data) => {
+                const { x, y, z } = data;
+
+                // Skip invalid readings
+                if (x === 0 && y === 0 && z === 0) return;
+
+                // Apply low-pass filter to smooth out noisy magnetometer data
+                if (isFirstReading.current) {
+                    filteredX.current = x;
+                    filteredY.current = y;
+                    filteredZ.current = z || 0;
+                    isFirstReading.current = false;
+                } else {
+                    filteredX.current = ALPHA * x + (1 - ALPHA) * filteredX.current;
+                    filteredY.current = ALPHA * y + (1 - ALPHA) * filteredY.current;
+                    filteredZ.current = ALPHA * (z || 0) + (1 - ALPHA) * filteredZ.current;
+                }
+
+                // Convert magnetometer data to compass heading
+                // atan2(y, x) gives angle in standard math convention
+                // For Android: compass heading = atan2(-y, x) mapped to 0-360°
+                let angle = Math.atan2(-filteredY.current, filteredX.current) * (180 / Math.PI);
+                // Normalize to 0-360 range (North = 0°)
+                const compassHeading = (angle + 360) % 360;
+                setHeading(compassHeading);
+            });
+
+            subscriptionRef.current = subscription;
+            setSensorError(null);
+            console.log('🧭 Magnetometer subscription started');
+        } catch (err: any) {
+            console.error('Failed to start magnetometer:', err);
+            setSensorAvailable(false);
+            setSensorError(err?.message || 'Failed to access magnetometer');
+        }
     }, []);
+
+    const stopMagnetometer = useCallback(() => {
+        if (subscriptionRef.current) {
+            subscriptionRef.current.remove();
+            subscriptionRef.current = null;
+            console.log('🧭 Magnetometer subscription stopped');
+        }
+    }, []);
+
+    // Magnetometer lifecycle — start on mount, restart on foreground
+    useEffect(() => {
+        startMagnetometer();
+
+        // Re-subscribe when app comes back to foreground
+        const appStateSubscription = AppState.addEventListener('change', (nextState) => {
+            if (nextState === 'active') {
+                console.log('🧭 App foregrounded — restarting magnetometer');
+                startMagnetometer();
+            } else if (nextState === 'background' || nextState === 'inactive') {
+                stopMagnetometer();
+            }
+        });
+
+        return () => {
+            stopMagnetometer();
+            appStateSubscription.remove();
+        };
+    }, [startMagnetometer, stopMagnetometer]);
 
     const relativeQibla = ((qiblaDirection - heading) + 360) % 360;
     const isAligned = Math.abs(relativeQibla) < 10 || Math.abs(relativeQibla - 360) < 10;
@@ -113,19 +216,46 @@ export const QiblaScreen = () => {
         ).start();
     }, []);
 
-    // Smooth rotation
+    // Shortest-path helper: avoid 350→10 going through 340°
+    const shortestPath = (from: number, to: number) => {
+        let diff = to - from;
+        while (diff > 180) diff -= 360;
+        while (diff < -180) diff += 360;
+        return from + diff;
+    };
+
+    // Smooth compass rotation: compass rotates by -heading (stays north-aligned)
     useEffect(() => {
-        Animated.timing(rotateAnim, {
-            toValue: relativeQibla,
-            duration: 250,
+        const targetCompass = shortestPath(lastCompassAngle.current, -heading);
+        lastCompassAngle.current = targetCompass;
+        Animated.timing(compassRotateAnim, {
+            toValue: targetCompass,
+            duration: 200,
+            easing: Easing.out(Easing.cubic),
+            useNativeDriver: true,
+        }).start();
+    }, [heading]);
+
+    // Smooth arrow rotation: arrow rotates by relativeQibla
+    useEffect(() => {
+        const targetArrow = shortestPath(lastArrowAngle.current, relativeQibla);
+        lastArrowAngle.current = targetArrow;
+        Animated.timing(arrowRotateAnim, {
+            toValue: targetArrow,
+            duration: 200,
             easing: Easing.out(Easing.cubic),
             useNativeDriver: true,
         }).start();
     }, [relativeQibla]);
 
-    const rotateInterpolation = rotateAnim.interpolate({
-        inputRange: [0, 360],
-        outputRange: ['0deg', '360deg'],
+    const compassInterpolation = compassRotateAnim.interpolate({
+        inputRange: [-360, 360],
+        outputRange: ['-360deg', '360deg'],
+    });
+
+    const arrowInterpolation = arrowRotateAnim.interpolate({
+        inputRange: [-360, 360],
+        outputRange: ['-360deg', '360deg'],
     });
 
     const glowColor = glowAnim.interpolate({
@@ -157,7 +287,13 @@ export const QiblaScreen = () => {
             <View style={styles.header}>
                 <Text style={styles.headerTitle}>🕋 {t('qiblaDirection')}</Text>
                 <Text style={styles.headerSubtitle}>
-                    {qiblaDirection > 0 ? `${qiblaDirection}° from North` : 'Calibrating compass...'}
+                    {sensorAvailable === false
+                        ? `⚠️ ${t('calibrating')}`
+                        : sensorError
+                            ? `⚠️ ${sensorError}`
+                            : qiblaDirection > 0
+                                ? `${qiblaDirection}°`
+                                : t('calibrating')}
                 </Text>
             </View>
 
@@ -169,10 +305,10 @@ export const QiblaScreen = () => {
                     backgroundColor: glowColor,
                 }]} />
 
-                {/* Compass body */}
+                {/* Compass body — rotates by -heading to stay north-aligned */}
                 <Animated.View style={[
                     styles.compass,
-                    { transform: [{ rotate: rotateInterpolation }, { scale: pulseAnim }] }
+                    { transform: [{ rotate: compassInterpolation }, { scale: pulseAnim }] }
                 ]}>
                     <View style={styles.compassCircle}>
                         {/* Tick marks every 10° */}
@@ -208,8 +344,8 @@ export const QiblaScreen = () => {
                             </View>
                         ))}
 
-                        {/* === QIBLA ARROW === */}
-                        <Animated.View style={[styles.arrowContainer, { opacity: arrowGlowAnim }]}>
+                        {/* === QIBLA ARROW — rotates independently by relativeQibla === */}
+                        <Animated.View style={[styles.arrowContainer, { opacity: arrowGlowAnim, transform: [{ rotate: arrowInterpolation }] }]}>
                             {/* Arrow shaft */}
                             <View style={styles.arrowShaft} />
                             {/* Arrow head (triangle) */}
@@ -235,7 +371,7 @@ export const QiblaScreen = () => {
                 {/* Aligned badge */}
                 {isAligned && (
                     <View style={styles.alignedBadge}>
-                        <Text style={styles.alignedText}>✅ Facing Qibla</Text>
+                        <Text style={styles.alignedText}>✅ {t('facingQibla')}</Text>
                     </View>
                 )}
             </View>
@@ -251,13 +387,13 @@ export const QiblaScreen = () => {
                     <View style={styles.infoItem}>
                         <Text style={styles.infoIcon}>🧭</Text>
                         <Text style={styles.infoValue}>{Math.round(heading)}°</Text>
-                        <Text style={styles.infoLabel}>Compass</Text>
+                        <Text style={styles.infoLabel}>{t('compass')}</Text>
                     </View>
                     <View style={styles.infoDivider} />
                     <View style={styles.infoItem}>
                         <Text style={styles.infoIcon}>🕋</Text>
                         <Text style={styles.infoValue}>{qiblaDirection}°</Text>
-                        <Text style={styles.infoLabel}>Qibla</Text>
+                        <Text style={styles.infoLabel}>{t('qibla')}</Text>
                     </View>
                     <View style={styles.infoDivider} />
                     <View style={styles.infoItem}>
@@ -265,7 +401,7 @@ export const QiblaScreen = () => {
                         <Text style={styles.infoValue}>
                             {distanceToMecca ? `${Math.round(distanceToMecca)}` : '—'}
                         </Text>
-                        <Text style={styles.infoLabel}>km to Mecca</Text>
+                        <Text style={styles.infoLabel}>{t('kmToMecca')}</Text>
                     </View>
                 </View>
             </View>

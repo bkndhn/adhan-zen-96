@@ -45,12 +45,25 @@ type TranslationKeys = {
     mosquesFound: string; noMosquesFound: string; noMosquesMatch: string;
     locationRequired: string; enableLocation: string;
     selectForPrayer: string; share: string; facilities: string; distance: string; wheelchair: string;
+    // New keys for full translation coverage
+    loadingPrayerTimes: string; selectMosque: string; noPrayerTimes: string; selectMosqueHint: string;
+    dndOn: string; dndOff: string; dndEnableHint: string; saharSehri: string;
+    prayerTracker: string; dayStreak: string; month: string; total: string;
+    thisWeek: string; achievements: string; showLess: string; showAll: string;
+    todaysPrayers: string; prayersCompleted: string; monthlyProgress: string;
+    noMosquesOnMap: string; found: string; nearest: string;
+    facingQibla: string; compass: string; kmToMecca: string; calibrating: string;
+    select: string; details: string; all: string; map: string;
+    account?: string; manageAccount?: string; signInSync?: string; signInCreate?: string;
+    appearance?: string; themeHint?: string; saharTimeHint?: string; saharTime?: string;
+    azaanTone?: string; iqamahTone?: string; appDefault?: string; deviceDefault?: string; pickYourOwn?: string;
+    dndPerPrayer?: string; preview?: string; change?: string;
 };
 
 const en: TranslationKeys = {
     home: 'Home', nearby: 'Mosques', qibla: 'Qibla', tracker: 'Tracker', settings: 'Settings',
-    nextPrayer: 'Next Prayer', adhan: 'Azaan', iqamah: 'Iqamath', khutbah: 'Khutbah',
-    fajr: 'Fajr', dhuhr: 'Dhuhr', jummah: 'Jummah', asr: 'Asr', maghrib: 'Maghrib', isha: 'Isha', witr: 'Witr',
+    nextPrayer: 'Next Prayer', adhan: 'Azaan', iqamah: 'Iqamah', khutbah: 'Khutbah',
+    fajr: 'Fajr', dhuhr: 'Zuhr', jummah: 'Jummah', asr: 'Asr', maghrib: 'Maghrib', isha: 'Isha', witr: 'Witr',
     islamicCalendar: 'Islamic Calendar', nearbyMosques: 'Mosques', qiblaDirection: 'Qibla Direction',
     left: 'left', salah: 'Salah', forbiddenTimes: 'Forbidden Prayer Times',
     sunrise: 'Sunrise', midNoon: 'Mid Noon', sunset: 'Sunset',
@@ -59,7 +72,7 @@ const en: TranslationKeys = {
     selectLanguage: 'Select Language', minutes: 'minutes',
     myMohalla: 'My Mohalla', dateSelection: 'Date Selection', prayerSettings: 'Prayer Settings',
     ramadanMode: 'Ramadan Mode', saharEndTime: 'Sahar End Time', today: 'Today', tomorrow: 'Tomorrow',
-    hijriAdjust: 'Hijri Date Adjustment', mosqueAdmin: 'Mosque Admin', adhanNotifications: 'Adhan Notifications',
+    hijriAdjust: 'Hijri Date Adjustment', mosqueAdmin: 'Mosque Admin', adhanNotifications: 'Azaan Notifications',
     enableNotifications: 'Enable Notifications', fullScreenAlarm: 'Full-screen Prayer Alarm',
     enableAutoDnd: 'Enable Auto DND', activateDndBefore: 'Activate DND before Iqamah',
     deactivateDndAfter: 'Deactivate DND after Iqamah', enableDndPerPrayer: 'Enable DND for each prayer:',
@@ -83,6 +96,19 @@ const en: TranslationKeys = {
     noMosquesMatch: 'No mosques match your filters',
     locationRequired: 'Location Access Required', enableLocation: 'Enable in device settings',
     selectForPrayer: 'Select for Prayer', share: 'Share', facilities: 'Facilities', distance: 'km', wheelchair: 'Wheelchair',
+    loadingPrayerTimes: 'Loading prayer times...', selectMosque: 'Select Mosque',
+    noPrayerTimes: 'No prayer times', selectMosqueHint: 'Tap the mosque selector above to choose your mosque',
+    dndOn: 'ON', dndOff: 'OFF', dndEnableHint: 'Tap Settings → DND to enable', saharSehri: 'Sahar End (Sehri)',
+    prayerTracker: 'Prayer Tracker', dayStreak: 'Day Streak', month: 'Month', total: 'Total',
+    thisWeek: 'This Week', achievements: 'Achievements', showLess: 'Show Less', showAll: 'Show All',
+    todaysPrayers: "Today's Prayers", prayersCompleted: 'prayers completed', monthlyProgress: 'Monthly Progress',
+    noMosquesOnMap: 'No mosques found', found: 'Found', nearest: 'Nearest',
+    facingQibla: 'Facing Qibla', compass: 'Compass', kmToMecca: 'km to Mecca', calibrating: 'Calibrating compass...',
+    select: 'Select', details: 'Details', all: 'All', map: 'Map',
+    account: 'Account', manageAccount: 'Manage Account', signInSync: 'Sign in to sync your prayer data across devices', signInCreate: 'Sign In / Create Account',
+    appearance: 'Appearance', themeHint: 'Switch between light and dark theme', saharTimeHint: 'Display Sahar (Sehri) end time for voluntary fasting',
+    saharTime: 'Sahar Time', azaanTone: 'Azaan Tone', iqamahTone: 'Iqamah Tone', appDefault: 'App Default', deviceDefault: 'Device Default', pickYourOwn: 'Pick Your Own',
+    dndPerPrayer: 'DND per Prayer', preview: 'Preview', change: 'Change',
 };
 
 const hi: TranslationKeys = {
@@ -121,6 +147,19 @@ const hi: TranslationKeys = {
     noMosquesMatch: 'कोई मस्जिद आपके फ़िल्टर से मेल नहीं खाती',
     locationRequired: 'स्थान अनुमति आवश्यक', enableLocation: 'डिवाइस सेटिंग्स में सक्षम करें',
     selectForPrayer: 'नमाज़ के लिए चुनें', share: 'शेयर', facilities: 'सुविधाएँ', distance: 'कि.मी.', wheelchair: 'व्हीलचेयर',
+    loadingPrayerTimes: 'नमाज़ के समय लोड हो रहे हैं...', selectMosque: 'मस्जिद चुनें',
+    noPrayerTimes: 'नमाज़ के समय नहीं', selectMosqueHint: 'अपनी मस्जिद चुनने के लिए ऊपर टैप करें',
+    dndOn: 'चालू', dndOff: 'बंद', dndEnableHint: 'सेटिंग्स → DND में सक्षम करें', saharSehri: 'सहरी समाप्ति',
+    prayerTracker: 'नमाज़ ट्रैकर', dayStreak: 'दिन लगातार', month: 'महीना', total: 'कुल',
+    thisWeek: 'इस हफ़्ते', achievements: 'उपलब्धियाँ', showLess: 'कम दिखाएँ', showAll: 'सब दिखाएँ',
+    todaysPrayers: 'आज की नमाज़ें', prayersCompleted: 'नमाज़ें पूरी', monthlyProgress: 'मासिक प्रगति',
+    noMosquesOnMap: 'कोई मस्जिद नहीं मिली', found: 'पाई गईं', nearest: 'निकटतम',
+    facingQibla: 'क़िबला की ओर', compass: 'कंपास', kmToMecca: 'कि.मी. मक्का तक', calibrating: 'कंपास कैलिब्रेट हो रहा है...',
+    select: 'चुनें', details: 'विवरण', all: 'सभी', map: 'मानचित्र',
+    account: 'खाता', manageAccount: 'खाता प्रबंधित करें', signInSync: 'अपने उपकरणों में डेटा सिंक करने के लिए साइन इन करें', signInCreate: 'साइन इन / खाता बनाएँ',
+    appearance: 'दिखावट', themeHint: 'लाइट और डार्क थीम के बीच बदलें', saharTimeHint: 'नफ़ल रोज़े के लिए सहरी समाप्ति समय दिखाएँ',
+    saharTime: 'सहरी समय', azaanTone: 'अज़ान टोन', iqamahTone: 'इक़ामत टोन', appDefault: 'ऐप डिफ़ॉल्ट', deviceDefault: 'डिवाइस डिफ़ॉल्ट', pickYourOwn: 'अपनी पसंद चुनें',
+    dndPerPrayer: 'हर नमाज़ के लिए DND', preview: 'सुनें', change: 'बदलें',
 };
 
 const ur: TranslationKeys = {
@@ -159,6 +198,19 @@ const ur: TranslationKeys = {
     noMosquesMatch: 'فلٹر سے مماثل نہیں',
     locationRequired: 'مقام رسائی ضروری', enableLocation: 'ڈیوائس سیٹنگز میں فعال کریں',
     selectForPrayer: 'نماز کے لیے منتخب', share: 'شیئر', facilities: 'سہولیات', distance: 'کلومیٹر', wheelchair: 'وہیل چیئر',
+    loadingPrayerTimes: 'نماز اوقات لوڈ ہو رہے ہیں...', selectMosque: 'مسجد منتخب کریں',
+    noPrayerTimes: 'نماز اوقات نہیں', selectMosqueHint: 'اپنی مسجد منتخب کرنے کے لیے اوپر ٹیپ کریں',
+    dndOn: 'فعال', dndOff: 'غیر فعال', dndEnableHint: 'ترتیبات → DND میں فعال کریں', saharSehri: 'سحری اختتام',
+    prayerTracker: 'نماز ٹریکر', dayStreak: 'مسلسل دن', month: 'مہینا', total: 'کل',
+    thisWeek: 'اس ہفتے', achievements: 'کامیابیاں', showLess: 'کم دکھائیں', showAll: 'سب دکھائیں',
+    todaysPrayers: 'آج کی نمازیں', prayersCompleted: 'نمازیں مکمل', monthlyProgress: 'ماہانہ پیشرفت',
+    noMosquesOnMap: 'کوئی مسجد نہیں ملی', found: 'ملیں', nearest: 'قریب ترین',
+    facingQibla: 'قبلہ رخ', compass: 'کمپاس', kmToMecca: 'کلومیٹر مکہ تک', calibrating: 'کمپاس کیلبریٹ ہو رہا ہے...',
+    select: 'منتخب', details: 'تفصیلات', all: 'سب', map: 'نقشہ',
+    account: 'اکاؤنٹ', manageAccount: 'اکاؤنٹ کا انتظام', signInSync: 'اپنے آلات پر ڈیٹا مطابقت کے لیے سائن ان کریں', signInCreate: 'سائن ان / اکاؤنٹ بنائیں',
+    appearance: 'ظاہری شکل', themeHint: 'لائٹ اور ڈارک تھیم کے درمیان تبدیل کریں', saharTimeHint: 'نفل روزے کے لیے سحری اختتام وقت دکھائیں',
+    saharTime: 'سحری وقت', azaanTone: 'اذان ٹون', iqamahTone: 'اقامت ٹون', appDefault: 'ایپ ڈیفالٹ', deviceDefault: 'ڈیوائس ڈیفالٹ', pickYourOwn: 'اپنی پسند چنیں',
+    dndPerPrayer: 'ہر نماز کے لیے DND', preview: 'سنیں', change: 'تبدیل',
 };
 
 const ta: TranslationKeys = {
@@ -197,6 +249,19 @@ const ta: TranslationKeys = {
     noMosquesMatch: 'வடிப்பானுக்கு பொருந்தவில்லை',
     locationRequired: 'இட அணுகல் தேவை', enableLocation: 'அமைப்புகளில் இயக்கவும்',
     selectForPrayer: 'தொழுகைக்கு தேர்வு', share: 'பகிர்', facilities: 'வசதிகள்', distance: 'கி.மீ', wheelchair: 'சக்கர நாற்காலி',
+    loadingPrayerTimes: 'தொழுகை நேரங்கள் ஏற்றப்படுகின்றன...', selectMosque: 'மஸ்ஜித் தேர்வு',
+    noPrayerTimes: 'தொழுகை நேரம் இல்லை', selectMosqueHint: 'உங்கள் மஸ்ஜித்தை தேர்வு செய்ய மேலே தட்டவும்',
+    dndOn: 'இயக்கம்', dndOff: 'நிறுத்தம்', dndEnableHint: 'அமைப்புகள் → DND இயக்கு', saharSehri: 'சஹர் முடிவு',
+    prayerTracker: 'தொழுகை கண்காணிப்பு', dayStreak: 'தொடர் நாள்கள்', month: 'மாதம்', total: 'மொத்தம்',
+    thisWeek: 'இந்த வாரம்', achievements: 'சாதனைகள்', showLess: 'குறைவாக', showAll: 'அனைத்தும்',
+    todaysPrayers: 'இன்றைய தொழுகைகள்', prayersCompleted: 'தொழுகைகள் நிறைவு', monthlyProgress: 'மாதாந்திர முன்னேற்றம்',
+    noMosquesOnMap: 'மஸ்ஜித் இல்லை', found: 'கண்டறிந்தது', nearest: 'அருகில்',
+    facingQibla: 'கிப்லா நோக்கி', compass: 'திசைகாட்டி', kmToMecca: 'கி.மீ மக்காவுக்கு', calibrating: 'திசைகாட்டி அளவீடு...',
+    select: 'தேர்வு', details: 'விவரங்கள்', all: 'அனைத்தும்', map: 'வரைபடம்',
+    account: 'கணக்கு', manageAccount: 'கணக்கை நிர்வகிக்க', signInSync: 'சாதனங்களில் தரவை ஒத்திசைக்க உள்நுழையவும்', signInCreate: 'உள்நுழையவும் / கணக்கு உருவாக்கவும்',
+    appearance: 'தோற்றம்', themeHint: 'லைட் மற்றும் டார்க் தீம் மாற்றவும்', saharTimeHint: 'நஃபில் நோன்பிற்கு சஹர் முடிவு நேரம் காட்டவும்',
+    saharTime: 'சஹர் நேரம்', azaanTone: 'பாங்கு ஒலி', iqamahTone: 'இகாமத் ஒலி', appDefault: 'ஆப் இயல்பு', deviceDefault: 'சாதன இயல்பு', pickYourOwn: 'உங்கள் சொந்தம் தேர்வு',
+    dndPerPrayer: 'ஒவ்வொரு தொழுகைக்கும் DND', preview: 'கேளுங்கள்', change: 'மாற்றவும்',
 };
 
 const ml: TranslationKeys = { ...en, home: 'ഹോം', nearby: 'മസ്ജിദുകൾ', qibla: 'ഖിബ്ല', tracker: 'ട്രാക്കർ', settings: 'ക്രമീകരണം', nextPrayer: 'അടുത്ത നമസ്കാരം', language: 'ഭാഷ', selectLanguage: 'ഭാഷ തിരഞ്ഞെടുക്കുക', prayerTimes: 'നമസ്കാര സമയം', offline: 'ഓഫ്‌ലൈൻ', online: 'ഓൺ‍ലൈൻ', searchMosques: 'മസ്ജിദ് തിരയുക...', fajr: 'ഫജ്ര്', dhuhr: 'ദുഹ്ര്', jummah: 'ജുമുഅ', asr: 'അസ്ര്', maghrib: 'മഗ്‌രിബ്', isha: 'ഇശാ', witr: 'വിത്ര്', myMohalla: 'എന്റെ മഹല്ല', ramadanMode: 'റമദാൻ മോഡ്', tahajjud: 'തഹജ്ജുദ്', ishraq: 'ഇശ്‌റാഖ്', saharEnd: 'സഹർ അവസാനം', iftar: 'ഇഫ്താർ', tharaweeh: 'തറാവീഹ്', saharEndTime: 'സഹർ സമയം', specialTimingsActive: 'പ്രത്യേക സമയം സജീവം', tapEnableRamadan: 'റമദാൻ മോഡ് ഓൺ ചെയ്യുക', showSaharTime: 'സഹർ സമയം കാണിക്കുക', saharTimeEnabled: 'സഹർ സമയം ഓൺ', saharTimeVisible: 'സഹർ സമയം ദൃശ്യമാണ്', tapShowSahar: 'സഹർ സമയം കാണാൻ ടാപ്പ് ചെയ്യുക', specialPrayers: 'പ്രത്യേക നമസ്കാരം', sunrise: 'സൂര്യോദയം', midNoon: 'ഉച്ച', sunset: 'സൂര്യാസ്തമയം', forbiddenTimes: 'നിഷിദ്ധ സമയം', wheelchair: 'വീൽചെയർ' };

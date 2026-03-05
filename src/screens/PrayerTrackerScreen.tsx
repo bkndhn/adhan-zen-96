@@ -3,7 +3,7 @@ import {
     View, Text, StyleSheet, ScrollView, TouchableOpacity,
     Dimensions, ActivityIndicator
 } from 'react-native';
-import { usePrayerTracker } from '../hooks/usePrayerTracker';
+import { usePrayerTracker, Badge } from '../hooks/usePrayerTracker';
 import { useTheme } from '../theme/ThemeContext';
 import { useLanguage } from '../i18n/LanguageContext';
 
@@ -11,11 +11,11 @@ const { width: SCREEN_WIDTH } = Dimensions.get('window');
 const CELL_SIZE = Math.floor((SCREEN_WIDTH - 80) / 7);
 
 const PRAYER_META = [
-    { key: 'fajr', name: 'Fajr', emoji: '🌅' },
-    { key: 'dhuhr', name: 'Zuhr', emoji: '☀️' },
-    { key: 'asr', name: 'Asr', emoji: '🌤️' },
-    { key: 'maghrib', name: 'Maghrib', emoji: '🌇' },
-    { key: 'isha', name: 'Isha', emoji: '🌙' },
+    { key: 'fajr', tKey: 'fajr', emoji: '🌅' },
+    { key: 'dhuhr', tKey: 'dhuhr', emoji: '☀️' },
+    { key: 'asr', tKey: 'asr', emoji: '🌤️' },
+    { key: 'maghrib', tKey: 'maghrib', emoji: '🌇' },
+    { key: 'isha', tKey: 'isha', emoji: '🌙' },
 ] as const;
 
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June',
@@ -34,20 +34,31 @@ export const PrayerTrackerScreen = () => {
     const { t } = useLanguage();
     const {
         loading, markPrayed, getDayRecord, getDayCompletion,
-        getStreak, getMonthStats, todayKey, PRAYERS
+        getStreak, getMonthStats, getWeeklyStats, getTotalPrayers,
+        getBadges, getMotivationalMessage, todayKey, PRAYERS
     } = usePrayerTracker();
 
     const [viewMonth, setViewMonth] = useState(new Date().getMonth());
     const [viewYear, setViewYear] = useState(new Date().getFullYear());
     const [selectedDate, setSelectedDate] = useState<string>(todayKey);
+    const [showAllBadges, setShowAllBadges] = useState(false);
 
     const streak = getStreak();
     const todayRecord = getDayRecord(todayKey);
     const todayCount = getDayCompletion(todayKey);
+    const totalPrayers = getTotalPrayers();
     const monthStats = useMemo(() => getMonthStats(viewYear, viewMonth), [viewYear, viewMonth, getMonthStats]);
+    const weeklyStats = getWeeklyStats();
+    const badges = getBadges();
+    const motivationalMsg = getMotivationalMessage();
 
     const selectedRecord = getDayRecord(selectedDate);
     const selectedCount = getDayCompletion(selectedDate);
+
+    const unlockedBadges = badges.filter(b => b.unlocked);
+    const lockedBadges = badges.filter(b => !b.unlocked);
+    const displayBadges = showAllBadges ? badges : unlockedBadges.slice(0, 6);
+    const maxWeekly = Math.max(...weeklyStats.map(s => s.count), 1);
 
     const navigateMonth = (dir: number) => {
         let m = viewMonth + dir;
@@ -80,35 +91,106 @@ export const PrayerTrackerScreen = () => {
         <ScrollView style={[styles.container, { backgroundColor: colors.background }]} showsVerticalScrollIndicator={false}>
             {/* Header */}
             <View style={[styles.header, { backgroundColor: colors.headerBg }]}>
-                <Text style={[styles.headerTitle, { color: colors.headerText }]}>📊 Prayer Tracker</Text>
+                <Text style={[styles.headerTitle, { color: colors.headerText }]}>📊 {t('prayerTracker')}</Text>
             </View>
 
-            {/* Streak Card */}
+            {/* Motivational Banner */}
+            <View style={[styles.motivationBanner, { backgroundColor: isDark ? '#1e3a2f' : '#ecfdf5' }]}>
+                <Text style={[styles.motivationText, { color: colors.primary }]}>{motivationalMsg}</Text>
+            </View>
+
+            {/* Stats Row */}
             <View style={[styles.streakCard, { backgroundColor: colors.surface }]}>
                 <View style={styles.streakRow}>
                     <View style={styles.streakItem}>
                         <Text style={styles.streakEmoji}>🔥</Text>
                         <Text style={[styles.streakNumber, { color: colors.text }]}>{streak}</Text>
-                        <Text style={[styles.streakLabel, { color: colors.textSecondary }]}>Day Streak</Text>
+                        <Text style={[styles.streakLabel, { color: colors.textSecondary }]}>{t('dayStreak')}</Text>
                     </View>
                     <View style={styles.streakDivider} />
                     <View style={styles.streakItem}>
                         <Text style={styles.streakEmoji}>📿</Text>
                         <Text style={[styles.streakNumber, { color: colors.text }]}>{todayCount}/5</Text>
-                        <Text style={[styles.streakLabel, { color: colors.textSecondary }]}>Today</Text>
+                        <Text style={[styles.streakLabel, { color: colors.textSecondary }]}>{t('today')}</Text>
                     </View>
                     <View style={styles.streakDivider} />
                     <View style={styles.streakItem}>
                         <Text style={styles.streakEmoji}>📈</Text>
                         <Text style={[styles.streakNumber, { color: colors.text }]}>{monthStats.percentage}%</Text>
-                        <Text style={[styles.streakLabel, { color: colors.textSecondary }]}>This Month</Text>
+                        <Text style={[styles.streakLabel, { color: colors.textSecondary }]}>{t('month')}</Text>
                     </View>
+                    <View style={styles.streakDivider} />
+                    <View style={styles.streakItem}>
+                        <Text style={styles.streakEmoji}>🏆</Text>
+                        <Text style={[styles.streakNumber, { color: colors.text }]}>{totalPrayers}</Text>
+                        <Text style={[styles.streakLabel, { color: colors.textSecondary }]}>{t('total')}</Text>
+                    </View>
+                </View>
+            </View>
+
+            {/* Weekly Bar Chart */}
+            <View style={[styles.section, { backgroundColor: colors.surface }]}>
+                <Text style={[styles.sectionTitle, { color: colors.text }]}>📊 {t('thisWeek')}</Text>
+                <View style={styles.weekChart}>
+                    {weeklyStats.map((stat, i) => (
+                        <View key={i} style={styles.weekBarCol}>
+                            <Text style={[styles.weekBarValue, { color: colors.textMuted }]}>{stat.count}</Text>
+                            <View style={[styles.weekBarBg, { backgroundColor: isDark ? '#1e293b' : '#f3f4f6' }]}>
+                                <View style={[
+                                    styles.weekBarFill,
+                                    {
+                                        height: `${(stat.count / maxWeekly) * 100}%`,
+                                        backgroundColor: stat.count === 5 ? '#059669' : stat.count >= 3 ? '#6ee7b7' : stat.count > 0 ? '#d1fae5' : 'transparent',
+                                    }
+                                ]} />
+                            </View>
+                            <Text style={[styles.weekBarLabel, { color: colors.textMuted }]}>{stat.day}</Text>
+                        </View>
+                    ))}
+                </View>
+            </View>
+
+            {/* Badges / Achievements */}
+            <View style={[styles.section, { backgroundColor: colors.surface }]}>
+                <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <Text style={[styles.sectionTitle, { color: colors.text }]}>
+                        🏅 {t('achievements')} ({unlockedBadges.length}/{badges.length})
+                    </Text>
+                    <TouchableOpacity onPress={() => setShowAllBadges(!showAllBadges)}>
+                        <Text style={{ color: colors.primary, fontWeight: '700', fontSize: 13 }}>
+                            {showAllBadges ? t('showLess') : t('showAll')}
+                        </Text>
+                    </TouchableOpacity>
+                </View>
+                <View style={styles.badgeGrid}>
+                    {(showAllBadges ? badges : displayBadges.length > 0 ? displayBadges : badges.slice(0, 6)).map(badge => (
+                        <View key={badge.id} style={[
+                            styles.badgeItem,
+                            {
+                                backgroundColor: badge.unlocked
+                                    ? (isDark ? '#1e3a2f' : '#ecfdf5')
+                                    : (isDark ? '#1e293b' : '#f9fafb'),
+                                borderColor: badge.unlocked ? '#059669' : (isDark ? '#334155' : '#e5e7eb'),
+                            }
+                        ]}>
+                            <Text style={[styles.badgeEmoji, { opacity: badge.unlocked ? 1 : 0.3 }]}>
+                                {badge.emoji}
+                            </Text>
+                            <Text style={[styles.badgeName, {
+                                color: badge.unlocked ? colors.text : colors.textMuted
+                            }]} numberOfLines={1}>{badge.name}</Text>
+                            <Text style={[styles.badgeDesc, { color: colors.textMuted }]} numberOfLines={2}>
+                                {badge.description}
+                            </Text>
+                            {badge.unlocked && <Text style={styles.badgeCheck}>✓</Text>}
+                        </View>
+                    ))}
                 </View>
             </View>
 
             {/* Today's Prayers */}
             <View style={[styles.section, { backgroundColor: colors.surface }]}>
-                <Text style={[styles.sectionTitle, { color: colors.text }]}>Today's Prayers</Text>
+                <Text style={[styles.sectionTitle, { color: colors.text }]}>{t('todaysPrayers')}</Text>
                 <View style={styles.prayerGrid}>
                     {PRAYER_META.map(prayer => {
                         const prayed = todayRecord[prayer.key];
@@ -126,7 +208,7 @@ export const PrayerTrackerScreen = () => {
                                     styles.prayerChipText,
                                     prayed ? styles.prayerChipTextActive : { color: colors.text }
                                 ]}>
-                                    {prayer.name}
+                                    {t(prayer.tKey)}
                                 </Text>
                                 {prayed && <Text style={styles.checkmark}>✓</Text>}
                             </TouchableOpacity>
@@ -217,7 +299,7 @@ export const PrayerTrackerScreen = () => {
                     <Text style={[styles.sectionTitle, { color: colors.text }]}>
                         {new Date(selectedDate + 'T12:00:00').toLocaleDateString('en', { weekday: 'long', month: 'short', day: 'numeric' })}
                     </Text>
-                    <Text style={[styles.selectedSubtitle, { color: colors.textSecondary }]}>{selectedCount}/5 prayers completed</Text>
+                    <Text style={[styles.selectedSubtitle, { color: colors.textSecondary }]}>{selectedCount}/5 {t('prayersCompleted')}</Text>
                     <View style={styles.prayerGrid}>
                         {PRAYER_META.map(prayer => {
                             const prayed = selectedRecord[prayer.key];
@@ -234,7 +316,7 @@ export const PrayerTrackerScreen = () => {
                                     <Text style={[
                                         styles.prayerChipText,
                                         prayed ? styles.prayerChipTextActive : { color: colors.text }
-                                    ]}>{prayer.name}</Text>
+                                    ]}>{t(prayer.tKey)}</Text>
                                     {prayed && <Text style={styles.checkmark}>✓</Text>}
                                 </TouchableOpacity>
                             );
@@ -245,12 +327,12 @@ export const PrayerTrackerScreen = () => {
 
             {/* Monthly Stats */}
             <View style={[styles.section, { backgroundColor: colors.surface }]}>
-                <Text style={[styles.sectionTitle, { color: colors.text }]}>Monthly Progress</Text>
+                <Text style={[styles.sectionTitle, { color: colors.text }]}>{t('monthlyProgress')}</Text>
                 <View style={styles.progressBarBg}>
                     <View style={[styles.progressBarFill, { width: `${monthStats.percentage}%` }]} />
                 </View>
                 <Text style={[styles.progressText, { color: colors.textSecondary }]}>
-                    {monthStats.totalPrayed} / {monthStats.totalPossible} prayers ({monthStats.percentage}%)
+                    {monthStats.totalPrayed} / {monthStats.totalPossible} {t('prayers')} ({monthStats.percentage}%)
                 </Text>
             </View>
 
@@ -264,16 +346,42 @@ const styles = StyleSheet.create({
     header: { paddingTop: 56, paddingHorizontal: 20, paddingBottom: 16 },
     headerTitle: { fontSize: 24, fontWeight: '800', letterSpacing: 0.3 },
 
-    streakCard: { marginHorizontal: 16, marginTop: 14, borderRadius: 18, padding: 20, elevation: 2, shadowColor: '#000', shadowOffset: { width: 0, height: 1 }, shadowOpacity: 0.05, shadowRadius: 4 },
+    motivationBanner: { marginHorizontal: 16, marginTop: 12, borderRadius: 14, paddingHorizontal: 16, paddingVertical: 12 },
+    motivationText: { fontSize: 14, fontWeight: '600', textAlign: 'center', lineHeight: 20 },
+
+    streakCard: { marginHorizontal: 16, marginTop: 10, borderRadius: 18, padding: 20, elevation: 2, shadowColor: '#000', shadowOffset: { width: 0, height: 1 }, shadowOpacity: 0.05, shadowRadius: 4 },
     streakRow: { flexDirection: 'row', justifyContent: 'space-around', alignItems: 'center' },
     streakItem: { alignItems: 'center' },
-    streakEmoji: { fontSize: 28, marginBottom: 4 },
-    streakNumber: { fontSize: 28, fontWeight: '900' },
-    streakLabel: { fontSize: 12, fontWeight: '600', marginTop: 2 },
+    streakEmoji: { fontSize: 24, marginBottom: 4 },
+    streakNumber: { fontSize: 22, fontWeight: '900' },
+    streakLabel: { fontSize: 11, fontWeight: '600', marginTop: 2 },
     streakDivider: { width: 1, height: 50, backgroundColor: '#e5e7eb' },
 
     section: { marginHorizontal: 16, marginTop: 14, borderRadius: 18, padding: 16, elevation: 2, shadowColor: '#000', shadowOffset: { width: 0, height: 1 }, shadowOpacity: 0.05, shadowRadius: 4 },
     sectionTitle: { fontSize: 16, fontWeight: '800', marginBottom: 12 },
+
+    // Weekly chart
+    weekChart: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-end', height: 120, paddingHorizontal: 4 },
+    weekBarCol: { alignItems: 'center', flex: 1 },
+    weekBarBg: { width: 28, height: 80, borderRadius: 6, overflow: 'hidden', justifyContent: 'flex-end' },
+    weekBarFill: { width: '100%', borderRadius: 6, minHeight: 2 },
+    weekBarValue: { fontSize: 11, fontWeight: '700', marginBottom: 4 },
+    weekBarLabel: { fontSize: 11, fontWeight: '600', marginTop: 4 },
+
+    // Badges
+    badgeGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+    badgeItem: {
+        width: (SCREEN_WIDTH - 72) / 3,
+        borderRadius: 14,
+        borderWidth: 1.5,
+        padding: 10,
+        alignItems: 'center',
+        position: 'relative',
+    },
+    badgeEmoji: { fontSize: 28, marginBottom: 4 },
+    badgeName: { fontSize: 12, fontWeight: '700', textAlign: 'center' },
+    badgeDesc: { fontSize: 10, textAlign: 'center', marginTop: 2 },
+    badgeCheck: { position: 'absolute', top: 6, right: 8, fontSize: 14, color: '#059669', fontWeight: '900' },
 
     prayerGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
     prayerChip: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 14, paddingVertical: 10, borderRadius: 12, borderWidth: 1.5, backgroundColor: 'transparent' },

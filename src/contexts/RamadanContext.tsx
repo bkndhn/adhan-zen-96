@@ -1,28 +1,17 @@
-import React, { createContext, useContext, useState, useEffect, ReactNode } from 'react';
-import AsyncStorage from '@react-native-async-storage/async-storage';
+import React, { createContext, useContext, ReactNode } from 'react';
+import { useAppSettings } from '../hooks/useAppSettings';
 
 interface RamadanContextType {
     isRamadan: boolean;
-    setIsRamadan: (value: boolean) => void;
 }
 
 const RamadanContext = createContext<RamadanContextType | undefined>(undefined);
 
 export const RamadanProvider = ({ children }: { children: ReactNode }) => {
-    const [isRamadan, setIsRamadan] = useState<boolean>(false);
-
-    useEffect(() => {
-        AsyncStorage.getItem('isRamadan').then((saved) => {
-            if (saved !== null) setIsRamadan(saved === 'true');
-        });
-    }, []);
-
-    useEffect(() => {
-        AsyncStorage.setItem('isRamadan', String(isRamadan));
-    }, [isRamadan]);
+    const { isRamadan } = useAppSettings();
 
     return (
-        <RamadanContext.Provider value={{ isRamadan, setIsRamadan }}>
+        <RamadanContext.Provider value={{ isRamadan }}>
             {children}
         </RamadanContext.Provider>
     );

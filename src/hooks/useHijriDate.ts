@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import type { HijriDate } from '../types/prayer.types';
+import { useAppSettings } from './useAppSettings';
 
 const HIJRI_CACHE_PREFIX = 'hijri_date_cache_';
 const HIJRI_CACHE_VERSION = 'v2';
@@ -9,19 +10,10 @@ export const useHijriDate = (selectedDate?: Date) => {
     const [data, setData] = useState<HijriDate | undefined>(undefined);
     const [isLoading, setIsLoading] = useState(true);
     const [error, setError] = useState<Error | null>(null);
-    const [adjustment, setAdjustment] = useState<number>(-1);
+    const { hijriAdjustment } = useAppSettings();
     const [refreshTrigger, setRefreshTrigger] = useState(0);
 
-    // Load the adjustment from storage on mount + listen for changes
-    useEffect(() => {
-        const loadAdjustment = async () => {
-            const saved = await AsyncStorage.getItem('hijriAdjustment');
-            setAdjustment(saved !== null ? parseInt(saved) : -1);
-        };
-        loadAdjustment();
-    }, [refreshTrigger]);
-
-    // Manual refresh function — call from Settings when adjustment changes
+    // Manual refresh function — call when needed
     const refetch = useCallback(() => {
         setRefreshTrigger(prev => prev + 1);
     }, []);
@@ -31,7 +23,7 @@ export const useHijriDate = (selectedDate?: Date) => {
             setIsLoading(true);
             try {
                 const baseDate = selectedDate || new Date();
-                const adj = adjustment;
+                const adj = hijriAdjustment;
                 const adjustedGregorian = new Date(baseDate);
                 adjustedGregorian.setDate(adjustedGregorian.getDate() + adj);
 
@@ -89,7 +81,7 @@ export const useHijriDate = (selectedDate?: Date) => {
                 // Fallback
                 const baseDate = selectedDate || new Date();
                 const adjustedGregorian = new Date(baseDate);
-                adjustedGregorian.setDate(adjustedGregorian.getDate() + adjustment);
+                adjustedGregorian.setDate(adjustedGregorian.getDate() + hijriAdjustment);
 
                 setData({
                     date: adjustedGregorian.getDate().toString(),
@@ -105,8 +97,7 @@ export const useHijriDate = (selectedDate?: Date) => {
         };
 
         fetchHijriDate();
-    }, [selectedDate?.toISOString(), adjustment]);
+    }, [selectedDate?.toISOString(), hijriAdjustment, refreshTrigger]);
 
     return { data, isLoading, error, refetch };
 };
-

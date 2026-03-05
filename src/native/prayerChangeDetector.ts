@@ -6,6 +6,7 @@
 
 import * as Notifications from 'expo-notifications';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { Platform } from 'react-native';
 import { formatTime12h, formatTimeDiff } from '../utils/formatTime';
 
 const LAST_KNOWN_TIMES_KEY = 'adhan_last_known_prayer_times';
@@ -33,8 +34,8 @@ interface PrayerTimeFields {
 const TRACKED_FIELDS = [
     { key: 'fajr_adhan', label: 'Fajr', sub: 'Azaan' },
     { key: 'fajr_iqamah', label: 'Fajr', sub: 'Iqamah' },
-    { key: 'dhuhr_adhan', label: 'Dhuhr', sub: 'Azaan' },
-    { key: 'dhuhr_iqamah', label: 'Dhuhr', sub: 'Iqamah' },
+    { key: 'dhuhr_adhan', label: 'Zuhr', sub: 'Azaan' },
+    { key: 'dhuhr_iqamah', label: 'Zuhr', sub: 'Iqamah' },
     { key: 'asr_adhan', label: 'Asr', sub: 'Azaan' },
     { key: 'asr_iqamah', label: 'Asr', sub: 'Iqamah' },
     { key: 'maghrib_adhan', label: 'Maghrib', sub: 'Azaan' },
@@ -94,6 +95,7 @@ async function firePrayerChangeNotification(mosqueName: string, changes: string[
                 body,
                 sound: 'default',
                 priority: Notifications.AndroidNotificationPriority.HIGH,
+                ...(Platform.OS === 'android' && { channelId: 'prayer-changes' }),
                 data: { type: 'prayer_change', mosqueName },
             },
             trigger: null, // Immediately
@@ -148,7 +150,7 @@ export async function checkTomorrowTimes(
     const changes: string[] = [];
     const summaryFields = [
         { key: 'fajr_adhan', label: 'Fajr' },
-        { key: 'dhuhr_adhan', label: 'Dhuhr' },
+        { key: 'dhuhr_adhan', label: 'Zuhr' },
         { key: 'asr_adhan', label: 'Asr' },
         { key: 'maghrib_adhan', label: 'Maghrib' },
         { key: 'isha_adhan', label: 'Isha' },
@@ -179,6 +181,7 @@ export async function checkTomorrowTimes(
                     body: `At ${mosqueName}:\n${changes.join('\n')}`,
                     sound: 'default',
                     priority: Notifications.AndroidNotificationPriority.HIGH,
+                    ...(Platform.OS === 'android' && { channelId: 'prayer-changes' }),
                     data: { type: 'tomorrow_times', mosqueName },
                 },
                 trigger: null,

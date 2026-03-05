@@ -47,7 +47,7 @@ export async function generateAndShareTimetable(
             <thead>
                 <tr>
                     <th>Prayer</th>
-                    <th>Adhan</th>
+                    <th>Azaan</th>
                     <th>Iqamah</th>
                 </tr>
             </thead>

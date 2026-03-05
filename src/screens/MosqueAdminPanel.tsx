@@ -2,13 +2,20 @@ import React, { useState, useEffect, useMemo } from 'react';
 import {
     View, Text, StyleSheet, ScrollView, TextInput, TouchableOpacity,
     ActivityIndicator, Alert, Switch, KeyboardAvoidingView, Platform,
+    Image,
 } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import * as SecureStore from 'expo-secure-store';
+import * as ImagePicker from 'expo-image-picker';
+import * as ImageManipulator from 'expo-image-manipulator';
+import { decode } from 'base64-arraybuffer';
 import { supabase } from '../integrations/supabase/client';
 import { useLocations } from '../hooks/useLocations';
 import { useCustomFilters, useLocationFilters, setLocationFilters } from '../hooks/useCustomFilters';
 import { clearCacheForLocation, clearAllPrayerCache } from '../utils/prayerCache';
 import { useTheme } from '../theme/ThemeContext';
+import { sendPushToMosque } from '../native/pushService';
+import { TimePicker12h } from '../components/TimePicker12h';
 
 const SUPABASE_URL = "https://lhufqnokmdqkvzcxqwkl.supabase.co";
 
@@ -50,9 +57,10 @@ function formatTime12h(time: string): string {
 
 interface MosqueAdminPanelProps {
     onBack: () => void;
+    onOpenAnalytics?: (locationId: string, mosqueName: string) => void;
 }
 
-export const MosqueAdminPanel = ({ onBack }: MosqueAdminPanelProps) => {
+export const MosqueAdminPanel = ({ onBack, onOpenAnalytics }: MosqueAdminPanelProps) => {
     const { colors } = useTheme();
     const [username, setUsername] = useState('');
     const [password, setPassword] = useState('');
@@ -67,13 +75,16 @@ export const MosqueAdminPanel = ({ onBack }: MosqueAdminPanelProps) => {
     const [expandedSection, setExpandedSection] = useState<string | null>('mosque');
     const [prayerTimes, setPrayerTimes] = useState<any[]>([]);
     const [ptLoading, setPtLoading] = useState(false);
+    const [pushTitle, setPushTitle] = useState('');
+    const [pushBody, setPushBody] = useState('');
+    const [pushSending, setPushSending] = useState(false);
 
     const { data: locations } = useLocations({ includePaused: true });
     const mosque = useMemo(() => locations?.find(l => l.id === locationId), [locations, locationId]);
 
     // Restore session
     useEffect(() => {
-        AsyncStorage.getItem('mosqueAdminSession').then((saved) => {
+        SecureStore.getItemAsync('mosqueAdminSession').then((saved) => {
             if (saved) {
                 try {
                     const session = JSON.parse(saved);
@@ -131,7 +142,7 @@ export const MosqueAdminPanel = ({ onBack }: MosqueAdminPanelProps) => {
             }
             setLocationId(data.location_id);
             setIsLoggedIn(true);
-            await AsyncStorage.setItem('mosqueAdminSession', JSON.stringify({
+            await SecureStore.setItemAsync('mosqueAdminSession', JSON.stringify({
                 username, password, locationId: data.location_id
             }));
             Alert.alert('Success', 'Logged in successfully!');
@@ -147,7 +158,7 @@ export const MosqueAdminPanel = ({ onBack }: MosqueAdminPanelProps) => {
         setLocationId(null);
         setUsername('');
         setPassword('');
-        await AsyncStorage.removeItem('mosqueAdminSession');
+        await SecureStore.deleteItemAsync('mosqueAdminSession');
     };
 
     const handleUpdateMosque = async (field: string, value: any) => {
@@ -286,6 +297,61 @@ export const MosqueAdminPanel = ({ onBack }: MosqueAdminPanelProps) => {
             </View>
 
             <ScrollView style={{ flex: 1 }} contentContainerStyle={{ padding: 16, paddingBottom: 100 }}>
+                {/* Quick Actions */}
+                <View style={{ flexDirection: 'row', gap: 8, marginBottom: 12 }}>
+                    {onOpenAnalytics && locationId && (
+                        <TouchableOpacity
+                            style={{ flex: 1, backgroundColor: '#3b82f6', borderRadius: 12, paddingVertical: 12, alignItems: 'center' }}
+                            onPress={() => onOpenAnalytics(locationId, mosque?.mosque_name || 'Mosque')}
+                        >
+                            <Text style={{ color: '#fff', fontWeight: '700', fontSize: 13 }}>📊 Analytics</Text>
+                        </TouchableOpacity>
+                    )}
+                </View>
+
+                {/* Push Notification Section */}
+                <View style={[styles.sectionCard, { backgroundColor: colors.cardBg, borderColor: colors.border, marginBottom: 12 }]}>
+                    <View style={styles.sectionHeader}>
+                        <Text style={[styles.sectionTitle, { color: colors.text }]}>📢 Notify Subscribers</Text>
+                    </View>
+                    <View style={styles.sectionBody}>
+                        <TextInput
+                            style={[styles.input, { backgroundColor: colors.inputBg, color: colors.inputText, borderColor: colors.inputBorder }]}
+                            placeholder="Notification Title"
+                            placeholderTextColor={colors.inputPlaceholder}
+                            value={pushTitle}
+                            onChangeText={setPushTitle}
+                        />
+                        <TextInput
+                            style={[styles.input, { backgroundColor: colors.inputBg, color: colors.inputText, borderColor: colors.inputBorder, height: 60, textAlignVertical: 'top' }]}
+                            placeholder="Notification Body"
+                            placeholderTextColor={colors.inputPlaceholder}
+                            value={pushBody}
+                            onChangeText={setPushBody}
+                            multiline
+                        />
+                        <TouchableOpacity
+                            style={[styles.loginBtn, { opacity: pushSending || !pushTitle || !pushBody ? 0.5 : 1, marginTop: 0 }]}
+                            disabled={pushSending || !pushTitle || !pushBody}
+                            onPress={async () => {
+                                if (!locationId) return;
+                                setPushSending(true);
+                                const result = await sendPushToMosque(locationId, pushTitle, pushBody, password);
+                                setPushSending(false);
+                                if (result.success) {
+                                    Alert.alert('✅ Sent!', `Notification sent to ${result.sent} subscribers.`);
+                                    setPushTitle('');
+                                    setPushBody('');
+                                } else {
+                                    Alert.alert('❌ Failed', result.error || 'Could not send notification');
+                                }
+                            }}
+                        >
+                            <Text style={styles.loginBtnText}>{pushSending ? 'Sending...' : '📢 Send Push Notification'}</Text>
+                        </TouchableOpacity>
+                    </View>
+                </View>
+
                 {/* Mosque Info Section */}
                 <CollapsibleSection
                     title="🕌 Mosque Info"
@@ -300,7 +366,29 @@ export const MosqueAdminPanel = ({ onBack }: MosqueAdminPanelProps) => {
                             <EditableField label="Capacity" value={mosque.mosque_capacity || ''} onSave={v => handleUpdateMosque('mosque_capacity', v)} colors={colors} />
                             <EditableField label="Sahar Food Contact" value={mosque.sahar_food_contact_number || ''} onSave={v => handleUpdateMosque('sahar_food_contact_number', v)} colors={colors} />
                             <EditableField label="Sahar Food Time" value={mosque.sahar_food_time || ''} onSave={v => handleUpdateMosque('sahar_food_time', v)} colors={colors} />
+
+                            <View style={[styles.fieldRow, { borderBottomColor: colors.border }]}>
+                                <Text style={[styles.fieldLabel, { color: colors.textMuted }]}>Show Monthly Schedule</Text>
+                                <Switch
+                                    value={mosque.show_month_schedule || false}
+                                    onValueChange={v => handleUpdateMosque('show_month_schedule', v)}
+                                    trackColor={{ false: '#d1d5db', true: '#34d399' }}
+                                    thumbColor={mosque.show_month_schedule ? '#059669' : '#f3f4f6'}
+                                />
+                            </View>
                         </View>
+                    )}
+                </CollapsibleSection>
+
+                {/* Mosque Images */}
+                <CollapsibleSection
+                    title="📸 Mosque Images"
+                    expanded={expandedSection === 'images'}
+                    onToggle={() => setExpandedSection(expandedSection === 'images' ? null : 'images')}
+                    colors={colors}
+                >
+                    {locationId && (
+                        <MosqueImagesAdmin locationId={locationId} colors={colors} />
                     )}
                 </CollapsibleSection>
 
@@ -438,7 +526,7 @@ export const MosqueAdminPanel = ({ onBack }: MosqueAdminPanelProps) => {
                                             </View>
                                             <View style={{ flexDirection: 'row', gap: 16 }}>
                                                 <View style={{ alignItems: 'center' }}>
-                                                    <Text style={styles.timeLabel}>Adhan</Text>
+                                                    <Text style={styles.timeLabel}>Azaan</Text>
                                                     <Text style={[styles.timeValue, { color: '#3b82f6' }]}>{formatTime12h(pt[prayer.adhan])}</Text>
                                                 </View>
                                                 <View style={{ alignItems: 'center' }}>
@@ -457,7 +545,7 @@ export const MosqueAdminPanel = ({ onBack }: MosqueAdminPanelProps) => {
                                             </View>
                                             <View style={{ flexDirection: 'row', gap: 16 }}>
                                                 <View style={{ alignItems: 'center' }}>
-                                                    <Text style={styles.timeLabel}>Adhan</Text>
+                                                    <Text style={styles.timeLabel}>Azaan</Text>
                                                     <Text style={[styles.timeValue, { color: '#3b82f6' }]}>{formatTime12h(pt.jummah_adhan)}</Text>
                                                 </View>
                                                 <View style={{ alignItems: 'center' }}>
@@ -485,10 +573,107 @@ export const MosqueAdminPanel = ({ onBack }: MosqueAdminPanelProps) => {
                                                     <View><Text style={styles.timeLabel}>Tharaweeh</Text><Text style={[styles.timeValue, { color: '#7c3aed' }]}>{formatTime12h(pt.tharaweeh)}</Text></View>
                                                 )}
                                                 {pt.maghrib_ramadan_adhan && (
-                                                    <View><Text style={styles.timeLabel}>Magh R.Adhan</Text><Text style={[styles.timeValue, { color: '#7c3aed' }]}>{formatTime12h(pt.maghrib_ramadan_adhan)}</Text></View>
+                                                    <View><Text style={styles.timeLabel}>Magh R.Azaan</Text><Text style={[styles.timeValue, { color: '#7c3aed' }]}>{formatTime12h(pt.maghrib_ramadan_adhan)}</Text></View>
                                                 )}
                                                 {pt.maghrib_ramadan_iqamah && (
                                                     <View><Text style={styles.timeLabel}>Magh R.Iqamah</Text><Text style={[styles.timeValue, { color: '#7c3aed' }]}>{formatTime12h(pt.maghrib_ramadan_iqamah)}</Text></View>
+                                                )}
+                                                {pt.fajr_ramadan_iqamah && (
+                                                    <View><Text style={styles.timeLabel}>Fajr R.Iqamah</Text><Text style={[styles.timeValue, { color: '#7c3aed' }]}>{formatTime12h(pt.fajr_ramadan_iqamah)}</Text></View>
+                                                )}
+                                                {pt.isha_ramadan_iqamah && (
+                                                    <View><Text style={styles.timeLabel}>Isha R.Iqamah</Text><Text style={[styles.timeValue, { color: '#7c3aed' }]}>{formatTime12h(pt.isha_ramadan_iqamah)}</Text></View>
+                                                )}
+                                            </View>
+                                        </View>
+                                    )}
+                                    {/* Tahajjud & Ishraq — always show, computed from isha/fajr/sunrise if DB empty */}
+                                    {(() => {
+                                        // Compute tahajjud from isha/fajr if DB columns are empty
+                                        let tahajjudStart = pt.tahajjud_start || '';
+                                        let tahajjudEnd = pt.tahajjud_end || '';
+                                        let ishraqTime = pt.ishraq_time || '';
+                                        let tahajjudComputed = false;
+                                        let ishraqComputed = false;
+
+                                        if (!tahajjudStart && pt.isha_adhan && pt.fajr_adhan) {
+                                            const ishaParts = pt.isha_adhan.split(':');
+                                            const fajrParts = pt.fajr_adhan.split(':');
+                                            if (ishaParts.length >= 2 && fajrParts.length >= 2) {
+                                                const ishaMin = parseInt(ishaParts[0]) * 60 + parseInt(ishaParts[1]);
+                                                let fajrMin = parseInt(fajrParts[0]) * 60 + parseInt(fajrParts[1]);
+                                                if (fajrMin <= ishaMin) fajrMin += 24 * 60;
+                                                const nightDuration = fajrMin - ishaMin;
+                                                const tahajjudStartMin = ishaMin + Math.floor(nightDuration * 2 / 3);
+                                                const th = Math.floor((tahajjudStartMin % (24 * 60)) / 60);
+                                                const tm = tahajjudStartMin % 60;
+                                                tahajjudStart = `${th}:${tm < 10 ? '0' + tm : tm}`;
+                                                tahajjudEnd = pt.fajr_adhan;
+                                                tahajjudComputed = true;
+                                            }
+                                        }
+
+                                        if (!ishraqTime && pt.sun_rise) {
+                                            const srParts = pt.sun_rise.split(':');
+                                            if (srParts.length >= 2) {
+                                                let ih = parseInt(srParts[0]);
+                                                let im = parseInt(srParts[1]) + 15;
+                                                if (im >= 60) { ih++; im -= 60; }
+                                                ishraqTime = `${ih}:${im < 10 ? '0' + im : im}`;
+                                                ishraqComputed = true;
+                                            }
+                                        }
+
+                                        if (!tahajjudStart && !ishraqTime) return null;
+
+                                        return (
+                                            <View style={[styles.prayerRow, { backgroundColor: '#f0f9ff', flexDirection: 'column', alignItems: 'flex-start' }]}>
+                                                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 6 }}>
+                                                    <Text style={{ fontSize: 14 }}>🌌</Text>
+                                                    <Text style={[styles.prayerName, { color: '#1e40af' }]}>Tahajjud & Ishraq</Text>
+                                                </View>
+                                                <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 12 }}>
+                                                    {tahajjudStart ? (
+                                                        <View>
+                                                            <Text style={styles.timeLabel}>Tahajjud Start{tahajjudComputed ? ' ✦' : ''}</Text>
+                                                            <Text style={[styles.timeValue, { color: '#1e40af' }]}>{formatTime12h(tahajjudStart)}</Text>
+                                                        </View>
+                                                    ) : null}
+                                                    {tahajjudEnd ? (
+                                                        <View>
+                                                            <Text style={styles.timeLabel}>Tahajjud End{tahajjudComputed ? ' ✦' : ''}</Text>
+                                                            <Text style={[styles.timeValue, { color: '#1e40af' }]}>{formatTime12h(tahajjudEnd)}</Text>
+                                                        </View>
+                                                    ) : null}
+                                                    {ishraqTime ? (
+                                                        <View>
+                                                            <Text style={styles.timeLabel}>Ishraq{ishraqComputed ? ' ✦' : ''}</Text>
+                                                            <Text style={[styles.timeValue, { color: '#1e40af' }]}>{formatTime12h(ishraqTime)}</Text>
+                                                        </View>
+                                                    ) : null}
+                                                </View>
+                                                {(tahajjudComputed || ishraqComputed) && (
+                                                    <Text style={{ fontSize: 9, color: '#6b7280', marginTop: 4, fontStyle: 'italic' }}>✦ Auto-calculated from prayer times</Text>
+                                                )}
+                                            </View>
+                                        );
+                                    })()}
+                                    {/* Sun Times */}
+                                    {(pt.sun_rise || pt.mid_noon || pt.sun_set) && (
+                                        <View style={[styles.prayerRow, { backgroundColor: '#fefce8', flexDirection: 'column', alignItems: 'flex-start' }]}>
+                                            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 6 }}>
+                                                <Text style={{ fontSize: 14 }}>☀️</Text>
+                                                <Text style={[styles.prayerName, { color: '#b45309' }]}>Sun Times</Text>
+                                            </View>
+                                            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 12 }}>
+                                                {pt.sun_rise && (
+                                                    <View><Text style={styles.timeLabel}>Sunrise</Text><Text style={[styles.timeValue, { color: '#b45309' }]}>{formatTime12h(pt.sun_rise)}</Text></View>
+                                                )}
+                                                {pt.mid_noon && (
+                                                    <View><Text style={styles.timeLabel}>Noon</Text><Text style={[styles.timeValue, { color: '#b45309' }]}>{formatTime12h(pt.mid_noon)}</Text></View>
+                                                )}
+                                                {pt.sun_set && (
+                                                    <View><Text style={styles.timeLabel}>Sunset</Text><Text style={[styles.timeValue, { color: '#b45309' }]}>{formatTime12h(pt.sun_set)}</Text></View>
                                                 )}
                                             </View>
                                         </View>
@@ -519,10 +704,15 @@ const EditableField = ({ label, value, onSave, colors }: { label: string; value:
     const [editing, setEditing] = useState(false);
     const [val, setVal] = useState(value);
 
+    // Sync val with latest prop value when not editing
+    useEffect(() => {
+        if (!editing) setVal(value);
+    }, [value, editing]);
+
     if (!editing) {
         return (
             <View style={[styles.fieldRow, { backgroundColor: colors.background }]}>
-                <View>
+                <View style={{ flex: 1, marginRight: 8 }}>
                     <Text style={[styles.fieldLabel, { color: colors.textMuted }]}>{label}</Text>
                     <Text style={[styles.fieldValue, { color: colors.text }]}>{value || '-'}</Text>
                 </View>
@@ -539,8 +729,10 @@ const EditableField = ({ label, value, onSave, colors }: { label: string; value:
             <TextInput
                 value={val}
                 onChangeText={setVal}
-                style={[styles.input, { backgroundColor: colors.surface, color: colors.text, borderColor: colors.primary }]}
+                style={[styles.input, { backgroundColor: colors.surface, color: colors.text, borderColor: colors.primary, minHeight: 44, textAlignVertical: 'top' }]}
                 autoFocus
+                multiline
+                scrollEnabled
             />
             <View style={{ flexDirection: 'row', gap: 8, marginTop: 6 }}>
                 <TouchableOpacity onPress={() => { onSave(val); setEditing(false); }} style={[styles.saveBtn, { flex: 1 }]}>
@@ -568,21 +760,28 @@ const ToggleField = ({ label, value, onSave }: { label: string; value: boolean; 
 
 const PrayerTimeEditor = ({ prayerTime, onSave, onCancel, colors }: any) => {
     const prayerGroups = [
-        { title: '🌅 Fajr', fields: [{ key: 'fajr_adhan', label: 'Adhan' }, { key: 'fajr_iqamah', label: 'Iqamah' }] },
-        { title: '☀️ Zuhr', fields: [{ key: 'dhuhr_adhan', label: 'Adhan' }, { key: 'dhuhr_iqamah', label: 'Iqamah' }] },
-        { title: '🌤️ Asr', fields: [{ key: 'asr_adhan', label: 'Adhan' }, { key: 'asr_iqamah', label: 'Iqamah' }] },
-        { title: '🌇 Maghrib', fields: [{ key: 'maghrib_adhan', label: 'Adhan' }, { key: 'maghrib_iqamah', label: 'Iqamah' }] },
-        { title: '🌙 Isha', fields: [{ key: 'isha_adhan', label: 'Adhan' }, { key: 'isha_iqamah', label: 'Iqamah' }] },
-        { title: '🕌 Jummah', fields: [{ key: 'jummah_adhan', label: 'Adhan' }, { key: 'jummah_iqamah', label: 'Khutbah' }] },
+        { title: '🌅 Fajr', fields: [{ key: 'fajr_adhan', label: 'Azaan' }, { key: 'fajr_iqamah', label: 'Iqamah' }] },
+        { title: '☀️ Zuhr', fields: [{ key: 'dhuhr_adhan', label: 'Azaan' }, { key: 'dhuhr_iqamah', label: 'Iqamah' }] },
+        { title: '🌤️ Asr', fields: [{ key: 'asr_adhan', label: 'Azaan' }, { key: 'asr_iqamah', label: 'Iqamah' }] },
+        { title: '🌇 Maghrib', fields: [{ key: 'maghrib_adhan', label: 'Azaan' }, { key: 'maghrib_iqamah', label: 'Iqamah' }] },
+        { title: '🌙 Isha', fields: [{ key: 'isha_adhan', label: 'Azaan' }, { key: 'isha_iqamah', label: 'Iqamah' }] },
+        { title: '🕌 Jummah', fields: [{ key: 'jummah_adhan', label: 'Azaan' }, { key: 'jummah_iqamah', label: 'Khutbah' }] },
         {
             title: '🌙 Ramadan', fields: [
                 { key: 'sahar_end', label: 'Sahar End' },
                 { key: 'ifthar_time', label: 'Iftar' },
                 { key: 'tharaweeh', label: 'Tharaweeh' },
                 { key: 'fajr_ramadan_iqamah', label: 'Fajr R.Iqamah' },
-                { key: 'maghrib_ramadan_adhan', label: 'Magh R.Adhan' },
+                { key: 'maghrib_ramadan_adhan', label: 'Magh R.Azaan' },
                 { key: 'maghrib_ramadan_iqamah', label: 'Magh R.Iqamah' },
                 { key: 'isha_ramadan_iqamah', label: 'Isha R.Iqamah' },
+            ]
+        },
+        {
+            title: '🌌 Tahajjud / Ishraq', fields: [
+                { key: 'tahajjud_start', label: 'Tahajjud Start' },
+                { key: 'tahajjud_end', label: 'Tahajjud End' },
+                { key: 'ishraq_time', label: 'Ishraq Time' },
             ]
         },
         {
@@ -604,18 +803,25 @@ const PrayerTimeEditor = ({ prayerTime, onSave, onCancel, colors }: any) => {
     return (
         <View style={{ gap: 10 }}>
             {prayerGroups.map(group => (
-                <View key={group.title} style={[styles.editorGroup, group.title.includes('Ramadan') && { backgroundColor: '#faf5ff', borderColor: '#e9d5ff' }]}>
-                    <Text style={[styles.editorGroupTitle, group.title.includes('Ramadan') && { color: '#7c3aed' }]}>{group.title}</Text>
+                <View key={group.title} style={[styles.editorGroup,
+                { backgroundColor: colors?.surface || '#fff', borderColor: colors?.borderLight || '#e5e7eb' },
+                group.title.includes('Ramadan') && { backgroundColor: colors?.surfaceElevated || '#faf5ff', borderColor: '#e9d5ff' },
+                group.title.includes('Tahajjud') && { backgroundColor: colors?.surfaceElevated || '#f0f9ff', borderColor: '#bae6fd' },
+                ]}>
+                    <Text style={[styles.editorGroupTitle,
+                    { color: colors?.text || '#1f2937' },
+                    group.title.includes('Ramadan') && { color: '#7c3aed' },
+                    group.title.includes('Tahajjud') && { color: '#0369a1' },
+                    ]}>{group.title}</Text>
                     <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
                         {group.fields.map(f => (
                             <View key={f.key} style={{ width: '47%' }}>
-                                <Text style={{ fontSize: 10, color: '#6b7280', marginBottom: 2 }}>{f.label}</Text>
-                                <TextInput
-                                    style={styles.timeInput}
+                                <Text style={{ fontSize: 10, color: colors?.textMuted || '#6b7280', marginBottom: 2 }}>{f.label}</Text>
+                                <TimePicker12h
                                     value={values[f.key]}
-                                    onChangeText={v => setValues(prev => ({ ...prev, [f.key]: v }))}
-                                    placeholder="HH:MM"
-                                    placeholderTextColor="#9ca3af"
+                                    onChange={v => setValues(prev => ({ ...prev, [f.key]: v }))}
+                                    label={f.label}
+                                    colors={colors}
                                 />
                             </View>
                         ))}
@@ -712,11 +918,166 @@ const AmenitiesFiltersSection = ({ locationId, username, password, colors }: any
     );
 };
 
+const MosqueImagesAdmin = ({ locationId, colors }: { locationId: string, colors: any }) => {
+    const [images, setImages] = useState<any[]>([]);
+    const [loading, setLoading] = useState(true);
+    const [uploading, setUploading] = useState(false);
+
+    useEffect(() => {
+        if (locationId) fetchImages();
+    }, [locationId]);
+
+    const fetchImages = async () => {
+        setLoading(true);
+        try {
+            const { data, error } = await supabase.storage.from('mosque-images').list(locationId, { limit: 20 });
+            if (error) throw error;
+            if (data) {
+                const validImages = data.filter(f => f.name.match(/\.(jpg|jpeg|png|webp)$/i));
+                setImages(validImages);
+            }
+        } catch (e) {
+            console.error('Failed to fetch images', e);
+        } finally {
+            setLoading(false);
+        }
+    };
+
+    const deleteImage = async (filename: string) => {
+        Alert.alert('Delete Image', 'Are you sure you want to delete this image?', [
+            { text: 'Cancel', style: 'cancel' },
+            {
+                text: 'Delete',
+                style: 'destructive',
+                onPress: async () => {
+                    setLoading(true);
+                    const { error } = await supabase.storage.from('mosque-images').remove([`${locationId}/${filename}`]);
+                    if (error) Alert.alert('Error', 'Failed to delete image');
+                    else fetchImages();
+                }
+            }
+        ]);
+    };
+
+    const pickAndUploadImage = async () => {
+        if (images.length >= 7) {
+            Alert.alert('Limit Reached', 'You can only upload a maximum of 7 images per mosque.');
+            return;
+        }
+
+        const permissionResult = await ImagePicker.requestMediaLibraryPermissionsAsync();
+        if (permissionResult.granted === false) {
+            Alert.alert('Permission required', 'Please allow access to your photo library to upload images.');
+            return;
+        }
+
+        const pickerResult = await ImagePicker.launchImageLibraryAsync({
+            mediaTypes: ImagePicker.MediaTypeOptions.Images,
+            allowsEditing: true,
+            quality: 1, // original quality before compression step
+        });
+
+        if (pickerResult.canceled || !pickerResult.assets || pickerResult.assets.length === 0) return;
+
+        setUploading(true);
+        try {
+            const asset = pickerResult.assets[0];
+
+            // Compress the image. Max width 1024 to keep size small (~100KB hopefully)
+            // base64: true is required to get the binary data easily on mobile without filesystem reads
+            const manipResult = await ImageManipulator.manipulateAsync(
+                asset.uri,
+                [{ resize: { width: 1024 } }],
+                { compress: 0.6, format: ImageManipulator.SaveFormat.JPEG, base64: true }
+            );
+
+            if (!manipResult.base64) {
+                throw new Error('Failed to compress image fully.');
+            }
+
+            // Convert base64 to arraybuffer for supabase upload
+            const buffer = decode(manipResult.base64);
+            const fileName = `${Date.now()}.jpg`;
+            const filePath = `${locationId}/${fileName}`;
+
+            const { error } = await supabase.storage
+                .from('mosque-images')
+                .upload(filePath, buffer, {
+                    contentType: 'image/jpeg',
+                    upsert: true
+                });
+
+            if (error) throw error;
+
+            Alert.alert('Success', 'Image uploaded successfully!');
+            fetchImages();
+        } catch (err: any) {
+            console.error('Image Upload Error', err);
+            Alert.alert('Error', 'Failed to upload image. Please try again.');
+        } finally {
+            setUploading(false);
+        }
+    };
+
+    return (
+        <View style={{ gap: 12 }}>
+            <Text style={{ fontSize: 13, color: colors.textMuted }}>
+                Add up to 7 photos of the mosque to display on the details page.
+            </Text>
+
+            {loading && <ActivityIndicator size="small" color={colors.primary} />}
+
+            {!loading && (
+                <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10 }}>
+                    {images.map(img => {
+                        const { data: urlData } = supabase.storage.from('mosque-images').getPublicUrl(`${locationId}/${img.name}`);
+
+                        return (
+                            <View key={img.name} style={{ width: 80, height: 80, borderRadius: 8, overflow: 'hidden' }}>
+                                <Image source={{ uri: urlData?.publicUrl }} style={{ width: '100%', height: '100%' }} />
+                                <TouchableOpacity
+                                    style={{ position: 'absolute', top: 4, right: 4, backgroundColor: 'rgba(0,0,0,0.6)', borderRadius: 12, padding: 4 }}
+                                    onPress={() => deleteImage(img.name)}
+                                >
+                                    <Text style={{ fontSize: 10, color: 'white' }}>✕</Text>
+                                </TouchableOpacity>
+                            </View>
+                        );
+                    })}
+
+                    {images.length < 7 && (
+                        <TouchableOpacity
+                            onPress={pickAndUploadImage}
+                            disabled={uploading}
+                            style={{
+                                width: 80, height: 80, borderRadius: 8, borderWidth: 1, borderStyle: 'dashed',
+                                borderColor: colors.primary, alignItems: 'center', justifyContent: 'center',
+                                backgroundColor: colors.primarySurface, opacity: uploading ? 0.5 : 1
+                            }}
+                        >
+                            {uploading ? <ActivityIndicator size="small" color={colors.primary} /> : <Text style={{ fontSize: 24, color: colors.primary }}>+</Text>}
+                        </TouchableOpacity>
+                    )}
+                </View>
+            )}
+
+            <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginTop: 4 }}>
+                <Text style={{ fontSize: 11, color: colors.textMuted }}>
+                    {images.length} / 7 uploaded
+                </Text>
+                {images.length >= 7 && (
+                    <Text style={{ fontSize: 11, color: '#ef4444', fontWeight: '600' }}>Limit Reached</Text>
+                )}
+            </View>
+        </View>
+    );
+};
+
 const styles = StyleSheet.create({
     container: { flex: 1 },
     loginHeader: { paddingTop: 56, paddingHorizontal: 16 },
     backBtn: { padding: 8 },
-    loginCard: { marginHorizontal: 24, marginTop: 40, padding: 24, borderRadius: 20, backgroundColor: '#fff', elevation: 4, shadowColor: '#000', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.1, shadowRadius: 8, alignItems: 'center' },
+    loginCard: { marginHorizontal: 24, marginTop: 40, padding: 24, borderRadius: 20, elevation: 4, shadowColor: '#000', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.1, shadowRadius: 8, alignItems: 'center' },
     loginIconCircle: { width: 60, height: 60, borderRadius: 16, justifyContent: 'center', alignItems: 'center', marginBottom: 12 },
     loginTitle: { fontSize: 20, fontWeight: '700', marginBottom: 4 },
     loginSubtitle: { fontSize: 12, marginBottom: 20 },
@@ -758,7 +1119,7 @@ const styles = StyleSheet.create({
     timeValue: { fontSize: 12, fontWeight: '700' },
     editorGroup: { backgroundColor: '#f9fafb', borderWidth: 1, borderColor: '#e5e7eb', borderRadius: 12, padding: 10 },
     editorGroupTitle: { fontSize: 12, fontWeight: '700', color: '#374151', marginBottom: 8 },
-    timeInput: { borderWidth: 1, borderColor: '#d1d5db', borderRadius: 8, paddingHorizontal: 10, paddingVertical: 8, fontSize: 13, backgroundColor: '#fff', color: '#1f2937' },
+    timeInput: { borderWidth: 1, borderRadius: 8, paddingHorizontal: 10, paddingVertical: 8, fontSize: 13 },
     saveBtn: { backgroundColor: '#059669', borderRadius: 10, paddingVertical: 10, alignItems: 'center' },
     saveBtnText: { color: '#fff', fontWeight: '700', fontSize: 13 },
     cancelBtn: { paddingHorizontal: 16, paddingVertical: 10, backgroundColor: '#e5e7eb', borderRadius: 10, alignItems: 'center' },

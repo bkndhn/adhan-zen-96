@@ -2,8 +2,9 @@ import * as BackgroundFetch from 'expo-background-fetch';
 import * as TaskManager from 'expo-task-manager';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { supabase } from '../integrations/supabase/client';
-import { schedulePrayerNotifications, isNotificationsEnabled, showPersistentNotification } from './notifications';
+import { schedulePrayerNotifications, isNotificationsEnabled } from './notifications';
 import { detectPrayerTimeChanges, getLastKnownTimes, checkTomorrowTimes } from './prayerChangeDetector';
+import { prefetchMonthlyPrayerTimes, getOfflinePrayerData } from '../utils/offlineCache';
 
 const BACKGROUND_FETCH_TASK = 'ADHAN_ZEN_BACKGROUND_SYNC';
 const LAST_BG_SYNC_KEY = 'adhan_zen_last_bg_sync';
@@ -36,16 +37,69 @@ function getMonthAndRange(date: Date): { month: string; dateRange: string; day: 
 async function fetchPrayerTimesForDate(locationId: string, date: Date) {
     const { month, dateRange } = getMonthAndRange(date);
 
-    const { data, error } = await supabase
-        .from('prayer_times')
-        .select('*')
-        .eq('location_id', locationId)
-        .eq('month', month)
-        .eq('date_range', dateRange)
-        .single();
+    // Try network first
+    try {
+        const { data, error } = await supabase
+            .from('prayer_times')
+            .select('*')
+            .eq('location_id', locationId)
+            .eq('month', month)
+            .eq('date_range', dateRange)
+            .single();
 
-    if (error || !data) return null;
-    return data;
+        if (!error && data) return data;
+    } catch { /* network failure — fall through */ }
+
+    // Fallback to offline cache
+    const offlineData = await getOfflinePrayerData(locationId, month, dateRange);
+    if (offlineData) {
+        console.log('📦 Using offline cache for prayer times');
+        return offlineData;
+    }
+
+    return null;
+}
+
+/**
+ * Build prayer list with Ramadan-awareness
+ */
+async function buildPrayerList(data: any, date: Date): Promise<Array<{ name: string; adhan: string; iqamah: string; type: string }>> {
+    const isRamadanStr = await AsyncStorage.getItem('app_settings_is_ramadan');
+    const isRamadan = isRamadanStr === 'true';
+    const prayers = [
+        {
+            name: 'Fajr', type: 'fajr',
+            adhan: data.fajr_adhan,
+            iqamah: isRamadan && data.fajr_ramadan_iqamah ? data.fajr_ramadan_iqamah : data.fajr_iqamah,
+        },
+        {
+            name: 'Zuhr', type: 'dhuhr',
+            adhan: data.dhuhr_adhan,
+            iqamah: data.dhuhr_iqamah,
+        },
+        {
+            name: 'Jummah', type: 'jummah',
+            adhan: data.jummah_adhan || data.dhuhr_adhan,
+            iqamah: data.jummah_iqamah || data.dhuhr_iqamah,
+        },
+        {
+            name: 'Asr', type: 'asr',
+            adhan: data.asr_adhan,
+            iqamah: data.asr_iqamah,
+        },
+        {
+            name: 'Maghrib', type: 'maghrib',
+            adhan: isRamadan && data.maghrib_ramadan_adhan ? data.maghrib_ramadan_adhan : data.maghrib_adhan,
+            iqamah: isRamadan && data.maghrib_ramadan_iqamah ? data.maghrib_ramadan_iqamah : data.maghrib_iqamah,
+        },
+        {
+            name: 'Isha', type: 'isha',
+            adhan: data.isha_adhan,
+            iqamah: isRamadan && data.isha_ramadan_iqamah ? data.isha_ramadan_iqamah : data.isha_iqamah,
+        },
+    ].filter(p => p.adhan);
+
+    return prayers;
 }
 
 /**
@@ -55,6 +109,12 @@ async function fetchPrayerTimesForDate(locationId: string, date: Date) {
 TaskManager.defineTask(BACKGROUND_FETCH_TASK, async () => {
     try {
         console.log('🔄 Background sync started');
+
+        // Prefetch monthly prayer data for offline use
+        const locationIdForPrefetch = await AsyncStorage.getItem('selectedLocationId');
+        if (locationIdForPrefetch) {
+            prefetchMonthlyPrayerTimes(locationIdForPrefetch).catch(() => { });
+        }
 
         const locationId = await AsyncStorage.getItem('selectedLocationId');
         if (!locationId) {
@@ -86,60 +146,20 @@ TaskManager.defineTask(BACKGROUND_FETCH_TASK, async () => {
         const lastKnown = await getLastKnownTimes();
         await detectPrayerTimeChanges(lastKnown, data, mosqueName);
 
-        // --- Build prayer list and schedule notifications ---
-        const prayers = [
-            { name: 'Fajr', adhan: data.fajr_adhan, iqamah: data.fajr_iqamah, type: 'fajr' },
-            { name: 'Dhuhr', adhan: data.dhuhr_adhan, iqamah: data.dhuhr_iqamah, type: 'dhuhr' },
-            { name: 'Asr', adhan: data.asr_adhan, iqamah: data.asr_iqamah, type: 'asr' },
-            { name: 'Maghrib', adhan: data.maghrib_adhan, iqamah: data.maghrib_iqamah, type: 'maghrib' },
-            { name: 'Isha', adhan: data.isha_adhan, iqamah: data.isha_iqamah, type: 'isha' },
-        ].filter(p => p.adhan);
-
-        // Handle Friday / Jummah
-        if (now.getDay() === 5 && data.jummah_adhan) {
-            const dhuhrIdx = prayers.findIndex(p => p.type === 'dhuhr');
-            if (dhuhrIdx >= 0) {
-                prayers[dhuhrIdx] = {
-                    name: 'Jummah', adhan: data.jummah_adhan,
-                    iqamah: data.jummah_iqamah || data.dhuhr_iqamah, type: 'jummah'
-                };
-            }
-        }
+        // --- Build prayer list (Ramadan-aware) and schedule notifications ---
+        const prayers = await buildPrayerList(data, now);
 
         const notifEnabled = await isNotificationsEnabled();
         if (notifEnabled && prayers.length > 0) {
-            // Force reschedule by clearing the scheduled date
-            await AsyncStorage.removeItem('adhan_notifications_scheduled_date');
             await schedulePrayerNotifications(prayers, mosqueName);
         }
 
-        // --- Sticky Notification ---
-        if (notifEnabled) {
-            const currentMinutes = now.getHours() * 60 + now.getMinutes();
-            let nextPrayer = null;
-            for (const p of prayers) {
-                const [h, m] = p.adhan.split(':').map(Number);
-                if (h * 60 + m > currentMinutes) {
-                    nextPrayer = p;
-                    break;
-                }
-            }
-            if (nextPrayer) {
-                await showPersistentNotification(
-                    { name: nextPrayer.name, time: nextPrayer.adhan, label: 'Next Prayer' },
-                    mosqueName
-                );
-            }
-        }
-
-        // --- Tomorrow's Times Check (after 9 PM) ---
-        if (now.getHours() >= 21) {
-            const tomorrow = new Date(now);
-            tomorrow.setDate(tomorrow.getDate() + 1);
-            const tomorrowData = await fetchPrayerTimesForDate(locationId, tomorrow);
-            if (tomorrowData) {
-                await checkTomorrowTimes(tomorrowData, data, mosqueName);
-            }
+        // --- Tomorrow's Times Check (always, not just after 9 PM) ---
+        const tomorrow = new Date(now);
+        tomorrow.setDate(tomorrow.getDate() + 1);
+        const tomorrowData = await fetchPrayerTimesForDate(locationId, tomorrow);
+        if (tomorrowData) {
+            await checkTomorrowTimes(tomorrowData, data, mosqueName);
         }
 
         // --- Cache ---
@@ -214,13 +234,39 @@ export async function manualSync(): Promise<boolean> {
         if (!locationId) return false;
 
         const now = new Date();
-        const data = await fetchPrayerTimesForDate(locationId, now);
+        let data = await fetchPrayerTimesForDate(locationId, now);
+
+        // Offline fallback: use cached data if fetch fails
+        if (!data) {
+            try {
+                const cached = await AsyncStorage.getItem(`prayer_cache_${locationId}`);
+                if (cached) {
+                    data = JSON.parse(cached);
+                    console.log('📦 manualSync using cached prayer times (offline)');
+                }
+            } catch { }
+        }
         if (!data) return false;
 
         // Change detection
         const mosqueName = await AsyncStorage.getItem(SELECTED_MOSQUE_NAME_KEY) || 'Your Mosque';
         const lastKnown = await getLastKnownTimes();
         await detectPrayerTimeChanges(lastKnown, data, mosqueName);
+
+        // Build Ramadan-aware prayer list and schedule notifications
+        const prayers = await buildPrayerList(data, now);
+        const notifEnabled = await isNotificationsEnabled();
+        if (notifEnabled && prayers.length > 0) {
+            await schedulePrayerNotifications(prayers, mosqueName);
+        }
+
+        // Tomorrow's times check (always run, not just after 9 PM)
+        const tomorrow = new Date(now);
+        tomorrow.setDate(tomorrow.getDate() + 1);
+        const tomorrowData = await fetchPrayerTimesForDate(locationId, tomorrow);
+        if (tomorrowData) {
+            await checkTomorrowTimes(tomorrowData, data, mosqueName);
+        }
 
         await AsyncStorage.setItem(`prayer_cache_${locationId}`, JSON.stringify(data));
         await AsyncStorage.setItem(LAST_BG_SYNC_KEY, now.toISOString());
