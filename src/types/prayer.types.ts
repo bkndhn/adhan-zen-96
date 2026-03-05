@@ -81,3 +81,11 @@ export interface ForbiddenTime {
 }
 
 export type Screen = 'home' | 'nearby' | 'qibla' | 'qaza' | 'settings';
+
+export interface MosqueAnnouncement {
+    id: string;
+    location_id: string;
+    title: string;
+    body: string;
+    created_at: string;
+}

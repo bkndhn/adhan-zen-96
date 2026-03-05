@@ -15,6 +15,11 @@ import { checkAndPromptDndAccess } from './src/native/dndService';
 import { prefetchMonthlyPrayerTimes } from './src/utils/offlineCache';
 import { useAnalytics } from './src/hooks/useAnalytics';
 
+import { registerWidgetTaskHandler } from 'react-native-android-widget';
+import { widgetTaskHandler } from './src/widgets/widgetTaskHandler';
+
+registerWidgetTaskHandler(widgetTaskHandler);
+
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { LanguageProvider, useLanguage } from './src/i18n/LanguageContext';
@@ -36,6 +41,9 @@ import { ErrorBoundary } from './src/components/ErrorBoundary';
 import { MosqueMapScreen } from './src/screens/MosqueMapScreen';
 import { ProfileScreen } from './src/screens/ProfileScreen';
 import { AnalyticsDashboardScreen } from './src/screens/AnalyticsDashboardScreen';
+import { TasbihScreen } from './src/screens/TasbihScreen';
+import { ZakatCalculatorScreen } from './src/screens/ZakatCalculatorScreen';
+import { IslamicCalendarScreen } from './src/screens/IslamicCalendarScreen';
 
 export type RootStackParamList = {
   Onboarding: undefined;
@@ -45,6 +53,9 @@ export type RootStackParamList = {
   MosqueDetails: { locationId: string };
   Profile: undefined;
   AnalyticsDashboard: { locationId: string; mosqueName: string };
+  Tasbih: undefined;
+  Zakat: undefined;
+  IslamicCalendar: undefined;
 };
 
 const Tab = createBottomTabNavigator();
@@ -422,6 +433,15 @@ const MainApp = () => {
                 onBack={() => navigation.goBack()}
               />
             )}
+          </Stack.Screen>
+          <Stack.Screen name="Tasbih">
+            {({ navigation }) => <TasbihScreen onBack={() => navigation.goBack()} />}
+          </Stack.Screen>
+          <Stack.Screen name="Zakat">
+            {({ navigation }) => <ZakatCalculatorScreen onBack={() => navigation.goBack()} />}
+          </Stack.Screen>
+          <Stack.Screen name="IslamicCalendar">
+            {({ navigation }) => <IslamicCalendarScreen onBack={() => navigation.goBack()} />}
           </Stack.Screen>
         </Stack.Navigator>
       </NavigationContainer>

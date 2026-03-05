@@ -12,6 +12,7 @@ import { useTheme } from '../theme/ThemeContext';
 import { formatTime12h } from '../utils/formatTime';
 import { useCustomFilters, useAllLocationFilters } from '../hooks/useCustomFilters';
 import { generateAndShareTimetable } from '../utils/generateTimetable';
+import { MosqueAnnouncement } from '../types/prayer.types';
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
 
@@ -31,6 +32,8 @@ export const MosqueDetailsScreen = ({ locationId, onBack, onSelectForPrayer }: M
     const { trackEvent } = useAnalytics();
     const [photos, setPhotos] = useState<string[]>([]);
     const [photosLoading, setPhotosLoading] = useState(false);
+    const [announcements, setAnnouncements] = useState<MosqueAnnouncement[]>([]);
+    const [announcementsLoading, setAnnouncementsLoading] = useState(false);
 
     const mosque = (locations || []).find(l => l.id === locationId);
 
@@ -67,6 +70,33 @@ export const MosqueDetailsScreen = ({ locationId, onBack, onSelectForPrayer }: M
             .finally(() => setPhotosLoading(false));
         // Track analytics view
         trackEvent('mosque_details_viewed', locationId);
+    }, [locationId]);
+
+    // Fetch announcements
+    useEffect(() => {
+        if (!locationId) return;
+        setAnnouncementsLoading(true);
+
+        const fetchAnn = async () => {
+            try {
+                const { data, error } = await supabase
+                    .from('mosque_announcements')
+                    .select('*')
+                    .eq('location_id', locationId)
+                    .order('created_at', { ascending: false })
+                    .limit(5);
+
+                if (!error && data) {
+                    setAnnouncements(data as MosqueAnnouncement[]);
+                }
+            } catch (err) {
+                console.error(err);
+            } finally {
+                setAnnouncementsLoading(false);
+            }
+        };
+
+        fetchAnn();
     }, [locationId]);
 
     if (!mosque) {
@@ -370,6 +400,25 @@ export const MosqueDetailsScreen = ({ locationId, onBack, onSelectForPrayer }: M
                     )}
                 </View>
 
+                {/* Announcements Section */}
+                {!announcementsLoading && announcements.length > 0 && (
+                    <View style={styles.announcementCard}>
+                        <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 12 }}>
+                            <Text style={{ fontSize: 18, marginRight: 8 }}>📢</Text>
+                            <Text style={styles.sectionLabel}>Announcements</Text>
+                        </View>
+                        {announcements.map((ann, idx) => (
+                            <View key={ann.id} style={[styles.announcementItem, idx === announcements.length - 1 ? { borderBottomWidth: 0, paddingBottom: 0 } : {}]}>
+                                <Text style={styles.announcementTitle}>{ann.title}</Text>
+                                <Text style={styles.announcementBody}>{ann.body}</Text>
+                                <Text style={styles.announcementDate}>
+                                    {new Date(ann.created_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}
+                                </Text>
+                            </View>
+                        ))}
+                    </View>
+                )}
+
                 {isLoading ? (
                     <View style={{ alignItems: 'center', paddingVertical: 30 }}>
                         <ActivityIndicator color="#059669" size="large" />
@@ -548,9 +597,46 @@ const styles = StyleSheet.create({
     secondaryBtnText: { fontSize: 18 },
     contactRow: { flexDirection: 'row', alignItems: 'center', marginTop: 14, paddingTop: 14, borderTopWidth: 1, borderTopColor: '#f3f4f6' },
 
-    sectionLabel: { fontSize: 18, fontWeight: '800', marginBottom: 12, color: '#1f2937', letterSpacing: 0.3 },
-
-    // Prayer Table
+    sectionLabel: {
+        fontSize: 18,
+        fontWeight: '800',
+        color: '#1f2937',
+        marginBottom: 12,
+        marginLeft: 4,
+    },
+    announcementCard: {
+        backgroundColor: '#fff',
+        borderRadius: 24,
+        padding: 20,
+        marginBottom: 16,
+        shadowColor: '#000',
+        shadowOffset: { width: 0, height: 4 },
+        shadowOpacity: 0.04,
+        shadowRadius: 10,
+        elevation: 2,
+    },
+    announcementItem: {
+        borderBottomWidth: 1,
+        borderBottomColor: '#f3f4f6',
+        paddingBottom: 12,
+        marginBottom: 12,
+    },
+    announcementTitle: {
+        fontSize: 16,
+        fontWeight: '700',
+        color: '#1f2937',
+        marginBottom: 4,
+    },
+    announcementBody: {
+        fontSize: 14,
+        color: '#4b5563',
+        lineHeight: 20,
+        marginBottom: 6,
+    },
+    announcementDate: {
+        fontSize: 12,
+        color: '#9ca3af',
+    },
     prayerTableCard: { backgroundColor: '#fff', borderRadius: 18, padding: 16, elevation: 4, shadowColor: '#000', shadowOffset: { width: 0, height: 3 }, shadowOpacity: 0.08, shadowRadius: 10 },
     tableHeaderRow: { flexDirection: 'row', paddingVertical: 8, borderBottomWidth: 2, borderBottomColor: '#d1d5db', marginBottom: 4 },
     tableHeaderCol: { flex: 1, fontSize: 11, fontWeight: '700', color: '#9ca3af', textTransform: 'uppercase', letterSpacing: 0.5 },

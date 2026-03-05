@@ -3,6 +3,8 @@ import {
     View, Text, StyleSheet, ScrollView, ActivityIndicator, RefreshControl,
     TouchableOpacity, Modal, FlatList, Animated, Dimensions, AppState
 } from 'react-native';
+import { useNavigation } from '@react-navigation/native';
+import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Location from 'expo-location';
 import { usePrayerTimes } from '../hooks/usePrayerTimes';
@@ -14,6 +16,8 @@ import { schedulePrayerNotifications, isNotificationsEnabled } from '../native/n
 import { registerBackgroundSync, manualSync } from '../native/backgroundSync';
 import { isDndAccessGranted, openDndAccessSettings } from '../native/dndService';
 import { useTheme } from '../theme/ThemeContext';
+import { requestWidgetUpdate } from 'react-native-android-widget';
+import { widgetTaskHandler } from '../widgets/widgetTaskHandler';
 import type { Prayer, ForbiddenTime } from '../types/prayer.types';
 
 interface HomeScreenProps {
@@ -33,6 +37,7 @@ function getPrayerEmoji(type: string): string {
 }
 
 export const HomeScreen = ({ selectedLocationId, onLocationSelect }: HomeScreenProps) => {
+    const navigation = useNavigation<NativeStackNavigationProp<any>>();
     const { colors, isDark } = useTheme();
     const { data: hijriDate } = useHijriDate();
     const {
@@ -145,6 +150,27 @@ export const HomeScreen = ({ selectedLocationId, onLocationSelect }: HomeScreenP
         scheduleNotifs();
     }, [notificationPrayers, mosqueName]);
 
+    // Update Widget data when next prayer or Ramadan status changes
+    useEffect(() => {
+        const updateWidgetData = async () => {
+            if (nextPrayer) {
+                await AsyncStorage.setItem('widgetNextPrayer', JSON.stringify({
+                    name: getTranslatedName(nextPrayer),
+                    time: formatTime12h(nextPrayer.adhan)
+                }));
+            }
+            await AsyncStorage.setItem('widgetIsRamadan', String(isRamadan));
+
+            // Re-trigger widget update if native plugin installed
+            try {
+                await widgetTaskHandler();
+            } catch (e) {
+                // Ignore if widget natively not rendering yet
+            }
+        };
+        updateWidgetData();
+    }, [nextPrayer?.type, nextPrayer?.adhan, isRamadan, t]);
+
     const handleMosqueSelect = async (locationId: string, name: string) => {
         onLocationSelect?.(locationId); setMosqueName(name);
         await AsyncStorage.setItem('selectedLocationId', locationId);
@@ -248,7 +274,27 @@ export const HomeScreen = ({ selectedLocationId, onLocationSelect }: HomeScreenP
                     </View>
                 )}
 
-
+                {/* ── Quick Actions (Tasbih, Zakat, Calendar) ── */}
+                <View style={[styles.quickActionsRow, { backgroundColor: 'transparent' }]}>
+                    <TouchableOpacity style={[styles.quickActionBtn, { backgroundColor: isDark ? colors.surfaceElevated : '#f0fdfa' }]} onPress={() => navigation.navigate('IslamicCalendar')} activeOpacity={0.7}>
+                        <View style={[styles.quickActionIconBg, { backgroundColor: isDark ? colors.primarySurface : '#ccfbf1' }]}>
+                            <Text style={styles.quickActionIcon}>📅</Text>
+                        </View>
+                        <Text style={[styles.quickActionLabel, { color: colors.text }]}>{t('calendar') || 'Calendar'}</Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity style={[styles.quickActionBtn, { backgroundColor: isDark ? colors.surfaceElevated : '#fdf4ff' }]} onPress={() => navigation.navigate('Tasbih')} activeOpacity={0.7}>
+                        <View style={[styles.quickActionIconBg, { backgroundColor: isDark ? '#4a044e' : '#fae8ff' }]}>
+                            <Text style={styles.quickActionIcon}>📿</Text>
+                        </View>
+                        <Text style={[styles.quickActionLabel, { color: colors.text }]}>Tasbih</Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity style={[styles.quickActionBtn, { backgroundColor: isDark ? colors.surfaceElevated : '#fffbeb' }]} onPress={() => navigation.navigate('Zakat')} activeOpacity={0.7}>
+                        <View style={[styles.quickActionIconBg, { backgroundColor: isDark ? '#422006' : '#fef3c7' }]}>
+                            <Text style={styles.quickActionIcon}>💰</Text>
+                        </View>
+                        <Text style={[styles.quickActionLabel, { color: colors.text }]}>Zakat</Text>
+                    </TouchableOpacity>
+                </View>
 
                 {/* ── Ramadan Card (Sahar End / Iftar / Tharaweeh) ── */}
                 {isRamadan && ramadanEntries.length > 0 && (
@@ -446,6 +492,13 @@ const styles = StyleSheet.create({
     nextRow2: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 8 },
     nextName: { fontSize: 20, fontWeight: '800', color: '#059669', flexShrink: 1 },
     nextTime: { fontSize: 18, fontWeight: '700', color: '#1f2937', flexShrink: 0 },
+
+    // Quick Actions
+    quickActionsRow: { flexDirection: 'row', justifyContent: 'space-between', marginHorizontal: 16, marginTop: 14, gap: 10 },
+    quickActionBtn: { flex: 1, paddingVertical: 14, borderRadius: 18, alignItems: 'center', elevation: 2, shadowColor: '#000', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.05, shadowRadius: 4, borderWidth: 1, borderColor: 'rgba(0,0,0,0.03)' },
+    quickActionIconBg: { width: 44, height: 44, borderRadius: 22, justifyContent: 'center', alignItems: 'center', marginBottom: 8 },
+    quickActionIcon: { fontSize: 20 },
+    quickActionLabel: { fontSize: 13, fontWeight: '700' },
 
     // Ramadan Card (like forbidden times format)
     ramadanCard: { marginHorizontal: 16, marginTop: 14, backgroundColor: '#fefce8', borderRadius: 18, padding: 16, elevation: 3, shadowColor: '#000', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.06, shadowRadius: 6, borderWidth: 1, borderColor: '#fef08a' },
