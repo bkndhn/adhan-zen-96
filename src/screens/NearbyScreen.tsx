@@ -1,7 +1,7 @@
-import React, { useState, useMemo, useRef, useEffect } from 'react';
+import React, { useState, useMemo, useRef, useEffect, useCallback } from 'react';
 import {
     View, Text, StyleSheet, ScrollView, TextInput, TouchableOpacity,
-    ActivityIndicator, Linking, Platform, Animated
+    ActivityIndicator, Linking, Platform, Animated, FlatList
 } from 'react-native';
 import * as Location from 'expo-location';
 import { supabase } from '../integrations/supabase/client';
@@ -225,6 +225,10 @@ export const NearbyScreen = ({ onLocationSelect, onNavigateToHome, onMosqueDetai
                 <TouchableOpacity
                     style={[styles.sortBtn, sortByIqamah && styles.sortBtnActive]}
                     onPress={() => setSortByIqamah(!sortByIqamah)}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Sort by iqamah time ${sortByIqamah ? 'enabled' : 'disabled'}`}
+                    accessibilityHint="Toggle sorting mosques by upcoming iqamah time"
+                    accessibilityState={{ selected: sortByIqamah }}
                 >
                     <Text style={[styles.sortBtnText, sortByIqamah && styles.sortBtnTextActive]}>
                         ⏱ {t('sortByTime')}
@@ -242,9 +246,12 @@ export const NearbyScreen = ({ onLocationSelect, onNavigateToHome, onMosqueDetai
                         value={search}
                         onChangeText={setSearch}
                         placeholderTextColor={colors.inputPlaceholder}
+                        accessibilityRole="search"
+                        accessibilityLabel="Search mosques"
+                        accessibilityHint="Type to search for a mosque by name or district"
                     />
                     {search.length > 0 && (
-                        <TouchableOpacity onPress={() => setSearch('')}>
+                        <TouchableOpacity onPress={() => setSearch('')} accessibilityRole="button" accessibilityLabel="Clear search">
                             <Text style={[styles.searchClear, { color: colors.textMuted }]}>✕</Text>
                         </TouchableOpacity>
                     )}
@@ -294,62 +301,69 @@ export const NearbyScreen = ({ onLocationSelect, onNavigateToHome, onMosqueDetai
             )}
 
             {/* List */}
-            <ScrollView style={styles.list} showsVerticalScrollIndicator={false}>
-                {displayLocations.length === 0 && (
-                    <View style={styles.emptyState}>
-                        <Text style={styles.emptyEmoji}>🔍</Text>
-                        <Text style={styles.emptyTitle}>No mosques found</Text>
-                        <Text style={styles.emptyText}>
-                            {activeFilters.size > 0 ? 'Try removing some filters' : 'Try a different search term'}
-                        </Text>
-                    </View>
-                )}
-
-                {isSortingIqamah ? (
-                    <View style={{ paddingVertical: 40, alignItems: 'center' }}>
-                        <ActivityIndicator size="small" color={colors.primary} />
-                        <Text style={{ marginTop: 8, color: colors.primary }}>Sorting by upcoming iqamah...</Text>
-                    </View>
-                ) : (
-                    displayLocations.map((location, index) => {
-                        const dist = userLat && userLon
-                            ? calculateDistance(userLat, userLon, location.latitude, location.longitude)
-                            : null;
-
-                        return (
-                            <MosqueCard
-                                key={location.id}
-                                location={location}
-                                distance={dist}
-                                index={index}
-                                t={t}
-                                onDetails={() => onMosqueDetails?.(location.id)}
-                                onSelect={() => {
-                                    onLocationSelect?.(location.id);
-                                    onNavigateToHome?.();
-                                }}
-                                onDirections={() => openDirections(location.latitude, location.longitude)}
-                            />
-                        );
-                    }))
-                }
-
-                {
-                    !showAll && (locations?.length || 0) > 20 && (
-                        <TouchableOpacity style={styles.loadMoreBtn} onPress={() => setShowAll(true)}>
-                            <Text style={styles.loadMoreText}>Load All Mosques</Text>
-                        </TouchableOpacity>
+            <FlatList
+                data={displayLocations}
+                keyExtractor={(item) => item.id}
+                style={styles.list}
+                showsVerticalScrollIndicator={false}
+                initialNumToRender={8}
+                maxToRenderPerBatch={5}
+                windowSize={5}
+                removeClippedSubviews={true}
+                ListEmptyComponent={
+                    isSortingIqamah ? (
+                        <View style={{ paddingVertical: 40, alignItems: 'center' }}>
+                            <ActivityIndicator size="small" color={colors.primary} />
+                            <Text style={{ marginTop: 8, color: colors.primary }}>Sorting by upcoming iqamah...</Text>
+                        </View>
+                    ) : (
+                        <View style={styles.emptyState}>
+                            <Text style={styles.emptyEmoji}>🔍</Text>
+                            <Text style={styles.emptyTitle}>No mosques found</Text>
+                            <Text style={styles.emptyText}>
+                                {activeFilters.size > 0 ? 'Try removing some filters' : 'Try a different search term'}
+                            </Text>
+                        </View>
                     )
                 }
+                renderItem={({ item: location, index }) => {
+                    const dist = userLat && userLon
+                        ? calculateDistance(userLat, userLon, location.latitude, location.longitude)
+                        : null;
 
-                <View style={{ height: 100 }} />
-            </ScrollView >
+                    return (
+                        <MosqueCard
+                            key={location.id}
+                            location={location}
+                            distance={dist}
+                            index={index}
+                            t={t}
+                            onDetails={() => onMosqueDetails?.(location.id)}
+                            onSelect={() => {
+                                onLocationSelect?.(location.id);
+                                onNavigateToHome?.();
+                            }}
+                            onDirections={() => openDirections(location.latitude, location.longitude)}
+                        />
+                    );
+                }}
+                ListFooterComponent={
+                    <>
+                        {!showAll && (locations?.length || 0) > 20 && (
+                            <TouchableOpacity style={styles.loadMoreBtn} onPress={() => setShowAll(true)}>
+                                <Text style={styles.loadMoreText}>Load All Mosques</Text>
+                            </TouchableOpacity>
+                        )}
+                        <View style={{ height: 100 }} />
+                    </>
+                }
+            />
         </View >
     );
 };
 
-// MosqueCard with upcoming iqamah time
-const MosqueCard = ({
+// MosqueCard with upcoming iqamah time — wrapped in React.memo to prevent re-renders
+const MosqueCard = React.memo(({
     location, distance, index, t, onDetails, onSelect, onDirections
 }: any) => {
     const fadeAnim = useRef(new Animated.Value(0)).current;
@@ -429,7 +443,7 @@ const MosqueCard = ({
             </View>
         </Animated.View>
     );
-};
+});
 
 const styles = StyleSheet.create({
     container: { flex: 1, backgroundColor: '#f0fdf4' },

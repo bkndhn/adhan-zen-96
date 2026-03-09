@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import {
     View, Text, StyleSheet, TouchableOpacity, TextInput,
-    ActivityIndicator, ScrollView, Platform, Linking, Dimensions
+    ActivityIndicator, ScrollView, Platform, Linking, Dimensions, Image
 } from 'react-native';
 import * as Location from 'expo-location';
 import { useLocations } from '../hooks/useLocations';
@@ -188,15 +188,36 @@ export const MosqueMapScreen = ({ onLocationSelect, onNavigateToHome, onMosqueDe
                 </ScrollView>
             )}
 
-            {/* Map Area */}
+            {/* Map Area with OpenStreetMap Background */}
             <View style={[styles.mapContainer, { backgroundColor: isDark ? '#0f1f17' : '#ecfdf5' }]}>
-                {/* Grid lines */}
-                {[0.25, 0.5, 0.75].map(f => (
-                    <View key={`h${f}`} style={[styles.gridLine, { top: `${f * 100}%` }]} />
-                ))}
-                {[0.25, 0.5, 0.75].map(f => (
-                    <View key={`v${f}`} style={[styles.gridLineV, { left: `${f * 100}%` }]} />
-                ))}
+                {/* OpenStreetMap static tile background */}
+                {filteredLocations.length > 0 && (() => {
+                    const lats = filteredLocations.map(l => l.latitude);
+                    const lons = filteredLocations.map(l => l.longitude);
+                    const centerLat = (Math.min(...lats) + Math.max(...lats)) / 2;
+                    const centerLon = (Math.min(...lons) + Math.max(...lons)) / 2;
+                    const latRange = Math.max(...lats) - Math.min(...lats);
+                    const lonRange = Math.max(...lons) - Math.min(...lons);
+                    // Calculate zoom level based on range (larger range = lower zoom)
+                    const maxRange = Math.max(latRange, lonRange);
+                    let zoom = 14;
+                    if (maxRange > 0.5) zoom = 10;
+                    else if (maxRange > 0.2) zoom = 11;
+                    else if (maxRange > 0.1) zoom = 12;
+                    else if (maxRange > 0.05) zoom = 13;
+                    else if (maxRange > 0.01) zoom = 14;
+                    else zoom = 15;
+
+                    const mapW = Math.round(SCREEN_WIDTH - 32);
+                    const osmUrl = `https://staticmap.openstreetmap.de/staticmap.php?center=${centerLat},${centerLon}&zoom=${zoom}&size=${mapW}x280&maptype=osmarenderer`;
+                    return (
+                        <Image
+                            source={{ uri: osmUrl }}
+                            style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, width: '100%', height: '100%', opacity: isDark ? 0.6 : 0.85 }}
+                            resizeMode="cover"
+                        />
+                    );
+                })()}
 
                 {/* User location */}
                 {userLat && userLon && (

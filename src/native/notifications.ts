@@ -64,6 +64,12 @@ export async function requestNotificationPermission(): Promise<boolean> {
 
     // Android channels
     if (Platform.OS === 'android') {
+        // Delete and recreate custom channels to ensure sound settings take effect
+        // (Android notification channels are immutable once created, so we must
+        // delete them first if we want to change the sound.)
+        try { await Notifications.deleteNotificationChannelAsync('prayer-alarms-custom'); } catch { }
+        try { await Notifications.deleteNotificationChannelAsync('prayer-reminders-custom'); } catch { }
+
         // Azaan alerts channel — uses system default sound
         await Notifications.setNotificationChannelAsync('prayer-alarms', {
             name: 'Azaan Alerts',

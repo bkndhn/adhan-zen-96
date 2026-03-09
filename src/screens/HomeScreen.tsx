@@ -15,6 +15,8 @@ import { formatTime12h } from '../utils/formatTime';
 import { schedulePrayerNotifications, isNotificationsEnabled } from '../native/notifications';
 import { registerBackgroundSync, manualSync } from '../native/backgroundSync';
 import { isDndAccessGranted, openDndAccessSettings } from '../native/dndService';
+import { subscribeToPrayerChanges, subscribeToAnnouncements, unsubscribeAll } from '../native/realtimeSync';
+import { prefetchMonthlyPrayerTimes } from '../utils/offlineCache';
 import { useTheme } from '../theme/ThemeContext';
 import { requestWidgetUpdate } from 'react-native-android-widget';
 import { widgetTaskHandler } from '../widgets/widgetTaskHandler';
@@ -127,6 +129,23 @@ export const HomeScreen = ({ selectedLocationId, onLocationSelect }: HomeScreenP
         manualSync().catch(() => { });
     }, []);
 
+    // Supabase Realtime: subscribe to prayer changes and announcements
+    useEffect(() => {
+        if (!selectedLocationId) return;
+        subscribeToPrayerChanges(selectedLocationId, () => {
+            // Refresh prayer data in the UI when realtime change arrives
+            refetch();
+        });
+        subscribeToAnnouncements(selectedLocationId);
+        return () => unsubscribeAll();
+    }, [selectedLocationId]);
+
+    // Offline-first: pre-cache monthly prayer data on mosque selection
+    useEffect(() => {
+        if (!selectedLocationId) return;
+        prefetchMonthlyPrayerTimes(selectedLocationId).catch(() => { });
+    }, [selectedLocationId]);
+
     // Re-sync when app returns to foreground + refresh DND state
     useEffect(() => {
         const sub = AppState.addEventListener('change', (state) => {
@@ -148,7 +167,7 @@ export const HomeScreen = ({ selectedLocationId, onLocationSelect }: HomeScreenP
             console.log('📅 Notifications re-scheduled from HomeScreen');
         };
         scheduleNotifs();
-    }, [notificationPrayers, mosqueName]);
+    }, [notificationPrayers, mosqueName, isRamadan]);
 
     // Update Widget data when next prayer or Ramadan status changes
     useEffect(() => {
@@ -219,7 +238,7 @@ export const HomeScreen = ({ selectedLocationId, onLocationSelect }: HomeScreenP
                 <View style={[styles.header, { backgroundColor: colors.headerBg }]}>
                     <View style={styles.headerTop}>
                         <View>
-                            <Text style={[styles.headerTitle, { color: colors.headerText }]}>☪ Adhan Zen</Text>
+                            <Text style={[styles.headerTitle, { color: colors.headerText }]} accessibilityRole="header">☪ Adhan Zen</Text>
                             <Text style={[styles.dateText, { color: colors.headerSubtext }]}>{dateString} {hijriDate ? `• ${hijriDate.adjustedDate}` : ''}</Text>
                         </View>
                         {/* DND badge + Ramadan badge */}
@@ -240,6 +259,9 @@ export const HomeScreen = ({ selectedLocationId, onLocationSelect }: HomeScreenP
                                     styles.dndBadge,
                                     { backgroundColor: (dndEnabled && dndAccessGranted) ? '#d1fae5' : '#fee2e2' }
                                 ]}
+                                accessibilityRole="button"
+                                accessibilityLabel={`Do Not Disturb ${(dndEnabled && dndAccessGranted) ? 'enabled' : 'disabled'}`}
+                                accessibilityHint={!dndAccessGranted ? 'Tap to open DND access settings' : undefined}
                             >
                                 <Text style={{ fontSize: 12 }}>{(dndEnabled && dndAccessGranted) ? '🔕' : '🔔'}</Text>
                                 <Text style={[
@@ -252,7 +274,7 @@ export const HomeScreen = ({ selectedLocationId, onLocationSelect }: HomeScreenP
                         </View>
                     </View>
                     {/* Mosque Selector */}
-                    <TouchableOpacity style={[styles.mosqueSelector, { backgroundColor: isDark ? 'rgba(255,255,255,0.1)' : 'rgba(255,255,255,0.15)' }]} onPress={() => setShowMosqueModal(true)} activeOpacity={0.7}>
+                    <TouchableOpacity style={[styles.mosqueSelector, { backgroundColor: isDark ? 'rgba(255,255,255,0.1)' : 'rgba(255,255,255,0.15)' }]} onPress={() => setShowMosqueModal(true)} activeOpacity={0.7} accessibilityRole="button" accessibilityLabel={`Selected mosque: ${mosqueName || 'None selected'}`} accessibilityHint="Tap to change mosque">
                         <Text style={styles.mosqueSelectorIcon}>📍</Text>
                         <Text style={styles.mosqueSelectorText} numberOfLines={1}>{mosqueName || `${t('selectMosque')} / ${t('myMohalla')}`}</Text>
                         <Text style={[styles.mosqueSelectorArrow, { color: colors.headerSubtext }]}>▾</Text>
@@ -262,10 +284,10 @@ export const HomeScreen = ({ selectedLocationId, onLocationSelect }: HomeScreenP
 
                 {/* ── Compact Next Prayer Card (2 rows) ── */}
                 {nextPrayer && (
-                    <View style={[styles.nextPrayerCard, { backgroundColor: colors.surface }]}>
+                    <View style={[styles.nextPrayerCard, { backgroundColor: colors.surface }]} accessibilityRole="summary" accessibilityLabel={`Next prayer: ${getTranslatedName(nextPrayer)} at ${formatTime12h(nextPrayer.adhan)}, ${timeUntilNext} left`} accessibilityLiveRegion="polite">
                         <View style={styles.nextRow1}>
                             <Text style={[styles.nextLabel, { color: colors.textMuted }]} numberOfLines={1}>{t('nextPrayer')}</Text>
-                            <Text style={styles.nextCountdown} numberOfLines={1}>⏱ {timeUntilNext} {t('left')}</Text>
+                            <Text style={styles.nextCountdown} numberOfLines={1} accessibilityLiveRegion="polite">⏱ {timeUntilNext} {t('left')}</Text>
                         </View>
                         <View style={styles.nextRow2}>
                             <Text style={[styles.nextName, { color: colors.primary }]} numberOfLines={1}>{getPrayerEmoji(nextPrayer.type)} {getTranslatedName(nextPrayer)}</Text>
@@ -276,21 +298,21 @@ export const HomeScreen = ({ selectedLocationId, onLocationSelect }: HomeScreenP
 
                 {/* ── Quick Actions (Tasbih, Zakat, Calendar) ── */}
                 <View style={[styles.quickActionsRow, { backgroundColor: 'transparent' }]}>
-                    <TouchableOpacity style={[styles.quickActionBtn, { backgroundColor: isDark ? colors.surfaceElevated : '#f0fdfa' }]} onPress={() => navigation.navigate('IslamicCalendar')} activeOpacity={0.7}>
+                    <TouchableOpacity style={[styles.quickActionBtn, { backgroundColor: isDark ? colors.surfaceElevated : '#f0fdfa' }]} onPress={() => navigation.navigate('IslamicCalendar')} activeOpacity={0.7} accessibilityRole="button" accessibilityLabel={`${t('calendar') || 'Calendar'}`} accessibilityHint="Open Islamic calendar">
                         <View style={[styles.quickActionIconBg, { backgroundColor: isDark ? colors.primarySurface : '#ccfbf1' }]}>
-                            <Text style={styles.quickActionIcon}>📅</Text>
+                            <Text style={styles.quickActionIcon} accessibilityElementsHidden={true}>📅</Text>
                         </View>
                         <Text style={[styles.quickActionLabel, { color: colors.text }]}>{t('calendar') || 'Calendar'}</Text>
                     </TouchableOpacity>
-                    <TouchableOpacity style={[styles.quickActionBtn, { backgroundColor: isDark ? colors.surfaceElevated : '#fdf4ff' }]} onPress={() => navigation.navigate('Tasbih')} activeOpacity={0.7}>
+                    <TouchableOpacity style={[styles.quickActionBtn, { backgroundColor: isDark ? colors.surfaceElevated : '#fdf4ff' }]} onPress={() => navigation.navigate('Tasbih')} activeOpacity={0.7} accessibilityRole="button" accessibilityLabel="Tasbih" accessibilityHint="Open Tasbih counter">
                         <View style={[styles.quickActionIconBg, { backgroundColor: isDark ? '#4a044e' : '#fae8ff' }]}>
-                            <Text style={styles.quickActionIcon}>📿</Text>
+                            <Text style={styles.quickActionIcon} accessibilityElementsHidden={true}>📿</Text>
                         </View>
                         <Text style={[styles.quickActionLabel, { color: colors.text }]}>Tasbih</Text>
                     </TouchableOpacity>
-                    <TouchableOpacity style={[styles.quickActionBtn, { backgroundColor: isDark ? colors.surfaceElevated : '#fffbeb' }]} onPress={() => navigation.navigate('Zakat')} activeOpacity={0.7}>
+                    <TouchableOpacity style={[styles.quickActionBtn, { backgroundColor: isDark ? colors.surfaceElevated : '#fffbeb' }]} onPress={() => navigation.navigate('Zakat')} activeOpacity={0.7} accessibilityRole="button" accessibilityLabel="Zakat" accessibilityHint="Open Zakat calculator">
                         <View style={[styles.quickActionIconBg, { backgroundColor: isDark ? '#422006' : '#fef3c7' }]}>
-                            <Text style={styles.quickActionIcon}>💰</Text>
+                            <Text style={styles.quickActionIcon} accessibilityElementsHidden={true}>💰</Text>
                         </View>
                         <Text style={[styles.quickActionLabel, { color: colors.text }]}>Zakat</Text>
                     </TouchableOpacity>

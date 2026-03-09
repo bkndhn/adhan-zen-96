@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo, useRef } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { supabase } from '../integrations/supabase/client';
 import { getPrayerDataFromCache, setPrayerDataInCache } from '../utils/prayerCache';
@@ -12,6 +12,13 @@ export const usePrayerTimes = (locationId?: string, selectedDate?: Date, hijriMo
     const [prayerTimesData, setPrayerTimesData] = useState<any>(null);
     const [allPrayerTimes, setAllPrayerTimes] = useState<any[]>([]); // New state for full yearly schedule
     const [isLoading, setIsLoading] = useState(true);
+    const [minuteTick, setMinuteTick] = useState(0);
+
+    // Tick every 60 seconds so currentPrayer / nextPrayer / timeUntilNext stay live
+    useEffect(() => {
+        const id = setInterval(() => setMinuteTick(t => t + 1), 60_000);
+        return () => clearInterval(id);
+    }, []);
 
     // Load initial state from AsyncStorage
     useEffect(() => {
@@ -71,20 +78,48 @@ export const usePrayerTimes = (locationId?: string, selectedDate?: Date, hijriMo
                 setPrayerTimesData(matchingRecord || null);
             } catch (error) {
                 console.error('Error fetching prayer times:', error);
-                // Offline fallback
-                const expiredCacheData = await getPrayerDataFromCache(locationId, currentMonth, true);
-                if (expiredCacheData && expiredCacheData.length > 0) {
-                    const matchingRecord = expiredCacheData.find((record: any) => {
-                        const dateRange = record.date_range;
-                        const rangeMatch = dateRange.match(/(\d+)-(\d+)/);
-                        if (rangeMatch) {
-                            const startDay = parseInt(rangeMatch[1]);
-                            const endDay = parseInt(rangeMatch[2]);
-                            return currentDay >= startDay && currentDay <= endDay;
+                // Offline fallback chain: try offline pre-cached data first
+                let found = false;
+
+                // 1. Try offline pre-cached data (from prefetchMonthlyPrayerTimes)
+                const dayNum = targetDate.getDate();
+                const ranges = ['1-5', '6-11', '12-17', '18-23'];
+                // Try standard ranges first, then compute last range
+                const lastDay = new Date(targetDate.getFullYear(), targetDate.getMonth() + 1, 0).getDate();
+                const allRanges = [...ranges, `24-${lastDay}`];
+                for (const range of allRanges) {
+                    const rangeMatch = range.match(/(\d+)-(\d+)/);
+                    if (rangeMatch) {
+                        const start = parseInt(rangeMatch[1]);
+                        const end = parseInt(rangeMatch[2]);
+                        if (dayNum >= start && dayNum <= end) {
+                            const offlineData = await getOfflinePrayerData(locationId, currentMonth, range);
+                            if (offlineData) {
+                                setPrayerTimesData(offlineData);
+                                found = true;
+                                console.log('📦 Using offline pre-cached prayer data');
+                            }
+                            break;
                         }
-                        return false;
-                    });
-                    if (matchingRecord) setPrayerTimesData(matchingRecord);
+                    }
+                }
+
+                // 2. Fallback to expired monthly cache
+                if (!found) {
+                    const expiredCacheData = await getPrayerDataFromCache(locationId, currentMonth, true);
+                    if (expiredCacheData && expiredCacheData.length > 0) {
+                        const matchingRecord = expiredCacheData.find((record: any) => {
+                            const dateRange = record.date_range;
+                            const rangeMatch = dateRange.match(/(\d+)-(\d+)/);
+                            if (rangeMatch) {
+                                const startDay = parseInt(rangeMatch[1]);
+                                const endDay = parseInt(rangeMatch[2]);
+                                return currentDay >= startDay && currentDay <= endDay;
+                            }
+                            return false;
+                        });
+                        if (matchingRecord) setPrayerTimesData(matchingRecord);
+                    }
                 }
             } finally {
                 setIsLoading(false);
@@ -273,7 +308,7 @@ export const usePrayerTimes = (locationId?: string, selectedDate?: Date, hijriMo
             }
         }
         return null;
-    }, [prayerTimes]);
+    }, [prayerTimes, minuteTick]);
 
     // nextPrayer: first prayer whose iqamah hasn't passed yet (and isn't "current")
     const nextPrayer = useMemo(() => {
@@ -292,7 +327,7 @@ export const usePrayerTimes = (locationId?: string, selectedDate?: Date, hijriMo
             }
         }
         return prayerTimes[0] || null; // Wrap to first prayer (tomorrow)
-    }, [prayerTimes, currentPrayer]);
+    }, [prayerTimes, currentPrayer, minuteTick]);
 
     const timeUntilNext = useMemo(() => {
         // Show countdown to current prayer's iqamah if there's a current prayer,
@@ -313,7 +348,7 @@ export const usePrayerTimes = (locationId?: string, selectedDate?: Date, hijriMo
         const minutesLeft = Math.floor((diff % (1000 * 60 * 60)) / (1000 * 60));
 
         return hoursLeft > 0 ? `${hoursLeft}h ${minutesLeft}m` : `${minutesLeft}m`;
-    }, [currentPrayer, nextPrayer]);
+    }, [currentPrayer, nextPrayer, minuteTick]);
 
     const toggleSahar = async () => {
         const newState = !showSahar;

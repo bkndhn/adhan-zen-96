@@ -43,13 +43,15 @@ export async function prefetchMonthlyPrayerTimes(locationId: string): Promise<bo
         const currentMonth = MONTH_NAMES[now.getMonth()];
         const nextMonthIdx = (now.getMonth() + 1) % 12;
         const nextMonth = MONTH_NAMES[nextMonthIdx];
+        const prevMonthIdx = (now.getMonth() + 11) % 12;
+        const prevMonth = MONTH_NAMES[prevMonthIdx];
 
-        // Fetch all prayer time rows for both months in one query
+        // Fetch all prayer time rows for previous, current, and next month in one query
         const { data, error } = await supabase
             .from('prayer_times')
             .select('*')
             .eq('location_id', locationId)
-            .in('month', [currentMonth, nextMonth]);
+            .in('month', [prevMonth, currentMonth, nextMonth]);
 
         if (error || !data) {
             console.warn('⚠️ Offline prefetch failed:', error?.message);
@@ -68,7 +70,7 @@ export async function prefetchMonthlyPrayerTimes(locationId: string): Promise<bo
         const meta: OfflineCacheMeta = {
             locationId,
             lastFetched: Date.now(),
-            months: [currentMonth, nextMonth],
+            months: [prevMonth, currentMonth, nextMonth],
         };
         await AsyncStorage.setItem(OFFLINE_META_KEY, JSON.stringify(meta));
 

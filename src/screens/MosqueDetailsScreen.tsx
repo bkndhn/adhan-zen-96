@@ -13,6 +13,7 @@ import { formatTime12h } from '../utils/formatTime';
 import { useCustomFilters, useAllLocationFilters } from '../hooks/useCustomFilters';
 import { generateAndShareTimetable } from '../utils/generateTimetable';
 import { MosqueAnnouncement } from '../types/prayer.types';
+import { useAppSettings } from '../hooks/useAppSettings';
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
 
@@ -30,6 +31,7 @@ export const MosqueDetailsScreen = ({ locationId, onBack, onSelectForPrayer }: M
     const { data: customFilters } = useCustomFilters();
     const { data: locationFilterMappings } = useAllLocationFilters();
     const { trackEvent } = useAnalytics();
+    const { isRamadan } = useAppSettings();
     const [photos, setPhotos] = useState<string[]>([]);
     const [photosLoading, setPhotosLoading] = useState(false);
     const [announcements, setAnnouncements] = useState<MosqueAnnouncement[]>([]);
@@ -139,6 +141,31 @@ export const MosqueDetailsScreen = ({ locationId, onBack, onSelectForPrayer }: M
 
     const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 
+    // Get proper month-end day
+    const getMonthEndDay = (monthName: string): number => {
+        const idx = MONTHS.indexOf(monthName);
+        if (idx === -1) return 31;
+        return new Date(new Date().getFullYear(), idx + 1, 0).getDate();
+    };
+
+    // Format date range to show correct month-end (e.g., 24-28 for Feb, 24-30 for Apr)
+    const formatDateRange = (dateRange: string, monthName: string): string => {
+        if (!dateRange) return dateRange;
+        const parts = dateRange.split('-');
+        if (parts.length === 2) {
+            const start = parseInt(parts[0], 10);
+            const end = parseInt(parts[1], 10);
+            const monthEnd = getMonthEndDay(monthName);
+            // Cap both start and end to the actual month-end
+            const cappedStart = Math.min(start, monthEnd);
+            const cappedEnd = Math.min(end, monthEnd);
+            if (cappedStart !== start || cappedEnd !== end) {
+                return `${cappedStart}-${cappedEnd}`;
+            }
+        }
+        return dateRange;
+    };
+
     const MonthlyScheduleView = ({ allPrayerTimes }: { allPrayerTimes: any[] }) => {
         const currentMonthStr = new Date().toLocaleString('en-US', { month: 'long' });
         const [selectedMonth, setSelectedMonth] = useState(currentMonthStr);
@@ -156,11 +183,16 @@ export const MosqueDetailsScreen = ({ locationId, onBack, onSelectForPrayer }: M
             .filter(t => t.month === selectedMonth)
             .sort((a, b) => parseDateRange(a.date_range) - parseDateRange(b.date_range));
 
+        // Helper: get Ramadan-adjusted time or fallback
+        const rTime = (pt: any, ramadanKey: string, normalKey: string) => {
+            if (isRamadan && pt[ramadanKey]) return pt[ramadanKey];
+            return pt[normalKey];
+        };
+
         const scrollViewRef = useRef<ScrollView>(null);
         useEffect(() => {
             if (expanded) {
                 const mIndex = MONTHS.indexOf(selectedMonth);
-                // Rough estimate to scroll chip into view
                 scrollViewRef.current?.scrollTo({ x: mIndex * 80, animated: true });
             }
         }, [selectedMonth, expanded]);
@@ -173,12 +205,16 @@ export const MosqueDetailsScreen = ({ locationId, onBack, onSelectForPrayer }: M
                     onPress={() => setExpanded(true)}
                 >
                     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-                        <View style={styles.monthlyScheduleIconBg}>
-                            <Text style={{ fontSize: 20 }}>📅</Text>
+                        <View style={[styles.monthlyScheduleIconBg, isRamadan && { backgroundColor: '#fef3c7' }]}>
+                            <Text style={{ fontSize: 20 }}>{isRamadan ? '🌙' : '📅'}</Text>
                         </View>
                         <View>
-                            <Text style={{ fontWeight: '700', fontSize: 16, color: '#1f2937' }}>Monthly Timetable</Text>
-                            <Text style={{ color: '#6b7280', fontSize: 13, marginTop: 2 }}>View full schedule for all months</Text>
+                            <Text style={{ fontWeight: '700', fontSize: 16, color: '#1f2937' }}>
+                                {isRamadan ? 'Ramadan Timetable' : 'Monthly Timetable'}
+                            </Text>
+                            <Text style={{ color: '#6b7280', fontSize: 13, marginTop: 2 }}>
+                                {isRamadan ? 'View Ramadan schedule with Sahar, Iftar & Tharaweeh' : 'View full schedule for all months'}
+                            </Text>
                         </View>
                     </View>
                     <Text style={{ fontSize: 20, color: '#9ca3af' }}>›</Text>
@@ -186,17 +222,30 @@ export const MosqueDetailsScreen = ({ locationId, onBack, onSelectForPrayer }: M
             );
         }
 
+        // Check if any prayer time in the month has Ramadan data
+        const hasRamadanData = monthData.some(pt => pt.sahar_end || pt.ifthar_time || pt.tharaweeh);
+
         return (
             <View style={styles.monthlyScheduleContainer}>
-                <View style={styles.monthlyScheduleHeader}>
+                <View style={[styles.monthlyScheduleHeader, isRamadan && { borderBottomColor: '#e9d5ff' }]}>
                     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                        <Text style={{ fontSize: 20 }}>📅</Text>
-                        <Text style={{ fontSize: 18, fontWeight: '800', color: '#1f2937' }}>Monthly Schedule</Text>
+                        <Text style={{ fontSize: 20 }}>{isRamadan ? '🌙' : '📅'}</Text>
+                        <Text style={{ fontSize: 18, fontWeight: '800', color: isRamadan ? '#7c3aed' : '#1f2937' }}>
+                            {isRamadan ? 'Ramadan Schedule' : 'Monthly Schedule'}
+                        </Text>
                     </View>
                     <TouchableOpacity onPress={() => setExpanded(false)}>
                         <Text style={{ color: '#ef4444', fontWeight: '600', padding: 4 }}>Close</Text>
                     </TouchableOpacity>
                 </View>
+
+                {/* Ramadan Banner */}
+                {isRamadan && (
+                    <View style={{ backgroundColor: '#faf5ff', paddingHorizontal: 16, paddingVertical: 10, flexDirection: 'row', alignItems: 'center', gap: 8, borderBottomWidth: 1, borderBottomColor: '#e9d5ff' }}>
+                        <Text style={{ fontSize: 14 }}>🌙</Text>
+                        <Text style={{ fontSize: 12, color: '#7c3aed', fontWeight: '600', flex: 1 }}>Ramadan Mode Active — Showing adjusted timings</Text>
+                    </View>
+                )}
 
                 {/* Month Chips */}
                 <ScrollView
@@ -237,9 +286,10 @@ export const MosqueDetailsScreen = ({ locationId, onBack, onSelectForPrayer }: M
                         </View>
                     ) : (
                         monthData.map((pt, index) => (
-                            <View key={pt.id || index} style={styles.msCard}>
-                                <View style={styles.msCardHeader}>
-                                    <Text style={styles.msCardDateRange}>Day {pt.date_range}</Text>
+                            <View key={pt.id || index} style={[styles.msCard, isRamadan && { borderColor: '#e9d5ff' }]}>
+                                <View style={[styles.msCardHeader, isRamadan && { backgroundColor: '#faf5ff' }]}>
+                                    <Text style={[styles.msCardDateRange, isRamadan && { color: '#7c3aed' }]}>Day {formatDateRange(pt.date_range, selectedMonth)}</Text>
+                                    {isRamadan && <Text style={{ fontSize: 11, color: '#a78bfa' }}>🌙 Ramadan</Text>}
                                 </View>
                                 <View style={styles.msGrid}>
                                     <View style={styles.msCol}>
@@ -255,16 +305,16 @@ export const MosqueDetailsScreen = ({ locationId, onBack, onSelectForPrayer }: M
                                         <Text style={styles.msRowCell}>{formatTime12h(pt.fajr_adhan)}</Text>
                                         <Text style={styles.msRowCell}>{formatTime12h(pt.dhuhr_adhan)}</Text>
                                         <Text style={styles.msRowCell}>{formatTime12h(pt.asr_adhan)}</Text>
-                                        <Text style={styles.msRowCell}>{formatTime12h(pt.maghrib_adhan)}</Text>
+                                        <Text style={styles.msRowCell}>{formatTime12h(isRamadan && pt.maghrib_ramadan_adhan ? pt.maghrib_ramadan_adhan : pt.maghrib_adhan)}</Text>
                                         <Text style={styles.msRowCell}>{formatTime12h(pt.isha_adhan)}</Text>
                                     </View>
                                     <View style={styles.msCol}>
                                         <Text style={styles.msColHeader}>Iqamah</Text>
-                                        <Text style={[styles.msRowCell, { color: '#059669', fontWeight: '700' }]}>{formatTime12h(pt.fajr_iqamah)}</Text>
+                                        <Text style={[styles.msRowCell, { color: isRamadan ? '#7c3aed' : '#059669', fontWeight: '700' }]}>{formatTime12h(rTime(pt, 'fajr_ramadan_iqamah', 'fajr_iqamah'))}</Text>
                                         <Text style={[styles.msRowCell, { color: '#059669', fontWeight: '700' }]}>{formatTime12h(pt.dhuhr_iqamah)}</Text>
                                         <Text style={[styles.msRowCell, { color: '#059669', fontWeight: '700' }]}>{formatTime12h(pt.asr_iqamah)}</Text>
-                                        <Text style={[styles.msRowCell, { color: '#059669', fontWeight: '700' }]}>{formatTime12h(pt.maghrib_iqamah)}</Text>
-                                        <Text style={[styles.msRowCell, { color: '#059669', fontWeight: '700' }]}>{formatTime12h(pt.isha_iqamah)}</Text>
+                                        <Text style={[styles.msRowCell, { color: isRamadan ? '#7c3aed' : '#059669', fontWeight: '700' }]}>{formatTime12h(rTime(pt, 'maghrib_ramadan_iqamah', 'maghrib_iqamah'))}</Text>
+                                        <Text style={[styles.msRowCell, { color: isRamadan ? '#7c3aed' : '#059669', fontWeight: '700' }]}>{formatTime12h(rTime(pt, 'isha_ramadan_iqamah', 'isha_iqamah'))}</Text>
                                     </View>
                                 </View>
                                 {pt.jummah_adhan && (
@@ -272,6 +322,38 @@ export const MosqueDetailsScreen = ({ locationId, onBack, onSelectForPrayer }: M
                                         <Text style={{ fontSize: 13, fontWeight: '700', color: '#0f766e', flex: 1 }}>🕌 Jummah</Text>
                                         <Text style={{ fontSize: 13, color: '#3b82f6', flex: 1 }}>{formatTime12h(pt.jummah_adhan)}</Text>
                                         <Text style={{ fontSize: 13, color: '#059669', fontWeight: '700', flex: 1 }}>{formatTime12h(pt.jummah_iqamah)}</Text>
+                                    </View>
+                                )}
+                                {/* Ramadan Timings Row */}
+                                {isRamadan && (pt.sahar_end || pt.ifthar_time || pt.tharaweeh) && (
+                                    <View style={styles.msRamadanRow}>
+                                        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 8 }}>
+                                            <Text style={{ fontSize: 14 }}>🌙</Text>
+                                            <Text style={{ fontSize: 13, fontWeight: '800', color: '#7c3aed' }}>Ramadan Timings</Text>
+                                        </View>
+                                        <View style={{ flexDirection: 'row', justifyContent: 'space-around' }}>
+                                            {pt.sahar_end && (
+                                                <View style={{ alignItems: 'center' }}>
+                                                    <Text style={{ fontSize: 18, marginBottom: 2 }}>🍽️</Text>
+                                                    <Text style={{ fontSize: 10, color: '#6b7280', fontWeight: '600' }}>Sahar End</Text>
+                                                    <Text style={{ fontSize: 14, fontWeight: '800', color: '#7c3aed' }}>{formatTime12h(pt.sahar_end)}</Text>
+                                                </View>
+                                            )}
+                                            {pt.ifthar_time && (
+                                                <View style={{ alignItems: 'center' }}>
+                                                    <Text style={{ fontSize: 18, marginBottom: 2 }}>🥘</Text>
+                                                    <Text style={{ fontSize: 10, color: '#6b7280', fontWeight: '600' }}>Iftar</Text>
+                                                    <Text style={{ fontSize: 14, fontWeight: '800', color: '#7c3aed' }}>{formatTime12h(pt.ifthar_time)}</Text>
+                                                </View>
+                                            )}
+                                            {pt.tharaweeh && (
+                                                <View style={{ alignItems: 'center' }}>
+                                                    <Text style={{ fontSize: 18, marginBottom: 2 }}>📖</Text>
+                                                    <Text style={{ fontSize: 10, color: '#6b7280', fontWeight: '600' }}>Tharaweeh</Text>
+                                                    <Text style={{ fontSize: 14, fontWeight: '800', color: '#7c3aed' }}>{formatTime12h(pt.tharaweeh)}</Text>
+                                                </View>
+                                            )}
+                                        </View>
                                     </View>
                                 )}
                             </View>
@@ -531,25 +613,44 @@ export const MosqueDetailsScreen = ({ locationId, onBack, onSelectForPrayer }: M
                 {/* Location & Map View */}
                 <View style={{ marginTop: 20 }}>
                     <Text style={styles.sectionLabel}>Location & Directions</Text>
-                    <TouchableOpacity
-                        style={styles.mapCard}
-                        activeOpacity={0.8}
-                        onPress={openDirections}
-                    >
-                        <Image
-                            source={{ uri: `https://static-maps.yandex.ru/1.x/?lang=en-US&ll=${mosque.longitude},${mosque.latitude}&z=15&l=map&size=600,300&pt=${mosque.longitude},${mosque.latitude},pm2rdm` }}
-                            style={styles.mapImage}
-                        />
+                    <View style={styles.mapCard}>
+                        <TouchableOpacity activeOpacity={0.8} onPress={openDirections}>
+                            <Image
+                                source={{ uri: `https://staticmap.openstreetmap.de/staticmap.php?center=${mosque.latitude},${mosque.longitude}&zoom=15&size=600x300&markers=${mosque.latitude},${mosque.longitude},red-pushpin` }}
+                                style={styles.mapImage}
+                                resizeMode="cover"
+                            />
+                        </TouchableOpacity>
                         <View style={styles.mapActionRow}>
                             <View style={{ flex: 1 }}>
-                                <Text style={styles.mapAddressName}>{mosque.district}</Text>
-                                <Text style={styles.mapAddressDist}>Tap to open in Maps</Text>
-                            </View>
-                            <View style={styles.mapDirectionBtn}>
-                                <Text style={{ fontSize: 20 }}>📍</Text>
+                                <Text style={styles.mapAddressName}>{mosque.mosque_name}</Text>
+                                <Text style={styles.mapAddressDist}>📍 {mosque.district}</Text>
                             </View>
                         </View>
-                    </TouchableOpacity>
+                        <View style={{ flexDirection: 'row', gap: 8, paddingHorizontal: 16, paddingBottom: 14 }}>
+                            <TouchableOpacity
+                                style={{ flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, backgroundColor: '#059669', paddingVertical: 12, borderRadius: 12 }}
+                                activeOpacity={0.8}
+                                onPress={() => {
+                                    const url = Platform.select({
+                                        ios: `https://maps.apple.com/?daddr=${mosque.latitude},${mosque.longitude}&dirflg=d`,
+                                        android: `https://www.google.com/maps/dir/?api=1&destination=${mosque.latitude},${mosque.longitude}&travelmode=driving`,
+                                    });
+                                    if (url) Linking.openURL(url);
+                                }}
+                            >
+                                <Text style={{ fontSize: 16 }}>🧭</Text>
+                                <Text style={{ color: '#fff', fontWeight: '700', fontSize: 14 }}>Get Directions</Text>
+                            </TouchableOpacity>
+                            <TouchableOpacity
+                                style={{ paddingVertical: 12, paddingHorizontal: 16, borderRadius: 12, borderWidth: 1.5, borderColor: '#059669', alignItems: 'center', justifyContent: 'center' }}
+                                activeOpacity={0.8}
+                                onPress={openDirections}
+                            >
+                                <Text style={{ fontSize: 16 }}>📍</Text>
+                            </TouchableOpacity>
+                        </View>
+                    </View>
                 </View>
             </ScrollView>
         </View>
@@ -687,6 +788,7 @@ const styles = StyleSheet.create({
     msRowHeader: { fontSize: 13, fontWeight: '600', color: '#4b5563', height: 20 },
     msRowCell: { fontSize: 13, color: '#374151', height: 20 },
     msJummahRow: { flexDirection: 'row', backgroundColor: '#f0fdfa', paddingHorizontal: 16, paddingVertical: 12, borderTopWidth: 1, borderTopColor: '#ccfbf1' },
+    msRamadanRow: { backgroundColor: '#faf5ff', paddingHorizontal: 16, paddingVertical: 12, borderTopWidth: 1, borderTopColor: '#e9d5ff' },
 });
 
 // Image Carousel Component

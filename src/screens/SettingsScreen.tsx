@@ -3,7 +3,7 @@ import { View, Text, StyleSheet, ScrollView, TouchableOpacity, Switch, Alert, An
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useLanguage } from '../i18n/LanguageContext';
 import { LANGUAGE_LABELS, type Language } from '../i18n/translations';
-import { setNotificationsEnabled as updateNotifEnabled, isNotificationsEnabled, getTonePreferences, setTonePreference, setCustomToneUri, playTonePreview, playBundledTonePreview, playDefaultTonePreview, stopTonePreview } from '../native/notifications';
+import { setNotificationsEnabled as updateNotifEnabled, isNotificationsEnabled, getTonePreferences, setTonePreference, setCustomToneUri, playTonePreview, playBundledTonePreview, playDefaultTonePreview, stopTonePreview, schedulePrayerNotifications } from '../native/notifications';
 import { useTheme } from '../theme/ThemeContext';
 import { useAuth } from '../contexts/AuthContext';
 import * as DocumentPicker from 'expo-document-picker';
@@ -108,6 +108,37 @@ export const SettingsScreen = ({ onOpenAdmin, onOpenSuperAdmin, onOpenProfile }:
     const toggleDnd = async (val: boolean) => {
         setDndEnabled(val);
         await AsyncStorage.setItem('dndEnabled', val.toString());
+        // Re-schedule notifications so DND alarms are updated
+        rescheduleNotifications();
+    };
+
+    // Helper: re-schedule notifications (and DND alarms) after any DND setting change
+    const rescheduleNotifications = async () => {
+        try {
+            const notifOn = await isNotificationsEnabled();
+            if (!notifOn) return;
+            const mosqueName = await AsyncStorage.getItem('selectedMosqueName') || 'Your Mosque';
+            const locationId = await AsyncStorage.getItem('selectedLocationId');
+            if (!locationId) return;
+            // Read cached prayer data to build prayer list
+            const cached = await AsyncStorage.getItem(`prayer_cache_${locationId}`);
+            if (!cached) return;
+            const data = JSON.parse(cached);
+            const isRamadanStr = await AsyncStorage.getItem('app_settings_is_ramadan');
+            const isRamadan = isRamadanStr === 'true';
+            const prayers = [
+                { name: 'Fajr', type: 'fajr', adhan: data.fajr_adhan, iqamah: isRamadan && data.fajr_ramadan_iqamah ? data.fajr_ramadan_iqamah : data.fajr_iqamah },
+                { name: 'Zuhr', type: 'dhuhr', adhan: data.dhuhr_adhan, iqamah: data.dhuhr_iqamah },
+                { name: 'Jummah', type: 'jummah', adhan: data.jummah_adhan || data.dhuhr_adhan, iqamah: data.jummah_iqamah || data.dhuhr_iqamah },
+                { name: 'Asr', type: 'asr', adhan: data.asr_adhan, iqamah: data.asr_iqamah },
+                { name: 'Maghrib', type: 'maghrib', adhan: isRamadan && data.maghrib_ramadan_adhan ? data.maghrib_ramadan_adhan : data.maghrib_adhan, iqamah: isRamadan && data.maghrib_ramadan_iqamah ? data.maghrib_ramadan_iqamah : data.maghrib_iqamah },
+                { name: 'Isha', type: 'isha', adhan: data.isha_adhan, iqamah: isRamadan && data.isha_ramadan_iqamah ? data.isha_ramadan_iqamah : data.isha_iqamah },
+            ].filter(p => p.adhan);
+            await schedulePrayerNotifications(prayers, mosqueName);
+            console.log('🔄 Notifications re-scheduled after DND settings change');
+        } catch (err) {
+            console.error('Failed to re-schedule notifications after DND change:', err);
+        }
     };
 
     const toggleNotifications = async (val: boolean) => {
@@ -160,6 +191,8 @@ export const SettingsScreen = ({ onOpenAdmin, onOpenSuperAdmin, onOpenProfile }:
         const updated = { ...dndPrayers, [key]: val };
         setDndPrayers(updated);
         await AsyncStorage.setItem('dndPrayers', JSON.stringify(updated));
+        // Re-schedule notifications so per-prayer DND alarms are updated
+        rescheduleNotifications();
     };
 
     return (
@@ -433,11 +466,11 @@ export const SettingsScreen = ({ onOpenAdmin, onOpenSuperAdmin, onOpenProfile }:
                                 <Text style={[styles.settingLabel, { flexShrink: 1, color: colors.text }]} numberOfLines={2}>{t('activateDndBefore')}</Text>
                             </View>
                             <View style={styles.minuteSelector}>
-                                <TouchableOpacity onPress={() => { const v = Math.max(0, dndBefore - 1); setDndBefore(v); AsyncStorage.setItem('dndBefore', v.toString()); }}>
+                                <TouchableOpacity onPress={() => { const v = Math.max(0, dndBefore - 1); setDndBefore(v); AsyncStorage.setItem('dndBefore', v.toString()).then(() => rescheduleNotifications()); }}>
                                     <Text style={[styles.minBtn, { color: colors.primary }]}>−</Text>
                                 </TouchableOpacity>
                                 <Text style={[styles.minVal, { color: colors.text }]}>{dndBefore} {t('minutes')}</Text>
-                                <TouchableOpacity onPress={() => { const v = dndBefore + 1; setDndBefore(v); AsyncStorage.setItem('dndBefore', v.toString()); }}>
+                                <TouchableOpacity onPress={() => { const v = dndBefore + 1; setDndBefore(v); AsyncStorage.setItem('dndBefore', v.toString()).then(() => rescheduleNotifications()); }}>
                                     <Text style={[styles.minBtn, { color: colors.primary }]}>+</Text>
                                 </TouchableOpacity>
                             </View>
@@ -447,11 +480,11 @@ export const SettingsScreen = ({ onOpenAdmin, onOpenSuperAdmin, onOpenProfile }:
                                 <Text style={[styles.settingLabel, { flexShrink: 1, color: colors.text }]} numberOfLines={2}>{t('deactivateDndAfter')}</Text>
                             </View>
                             <View style={styles.minuteSelector}>
-                                <TouchableOpacity onPress={() => { const v = Math.max(0, dndAfter - 1); setDndAfter(v); AsyncStorage.setItem('dndAfter', v.toString()); }}>
+                                <TouchableOpacity onPress={() => { const v = Math.max(0, dndAfter - 1); setDndAfter(v); AsyncStorage.setItem('dndAfter', v.toString()).then(() => rescheduleNotifications()); }}>
                                     <Text style={[styles.minBtn, { color: colors.primary }]}>−</Text>
                                 </TouchableOpacity>
                                 <Text style={[styles.minVal, { color: colors.text }]}>{dndAfter} {t('minutes')}</Text>
-                                <TouchableOpacity onPress={() => { const v = dndAfter + 1; setDndAfter(v); AsyncStorage.setItem('dndAfter', v.toString()); }}>
+                                <TouchableOpacity onPress={() => { const v = dndAfter + 1; setDndAfter(v); AsyncStorage.setItem('dndAfter', v.toString()).then(() => rescheduleNotifications()); }}>
                                     <Text style={[styles.minBtn, { color: colors.primary }]}>+</Text>
                                 </TouchableOpacity>
                             </View>

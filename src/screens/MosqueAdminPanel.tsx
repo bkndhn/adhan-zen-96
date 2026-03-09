@@ -39,7 +39,12 @@ function formatDateRangeDisplay(dateRange: string, monthName: string): string {
         const start = parseInt(parts[0]);
         const end = parseInt(parts[1]);
         const monthEnd = getMonthEndDay(monthName);
-        if (end >= 28) return `${start}-${monthEnd}`;
+        // Cap both start and end to actual month-end
+        const cappedStart = Math.min(start, monthEnd);
+        const cappedEnd = Math.min(end, monthEnd);
+        if (cappedStart !== start || cappedEnd !== end) {
+            return `${cappedStart}-${cappedEnd}`;
+        }
     }
     return dateRange;
 }
@@ -78,6 +83,14 @@ export const MosqueAdminPanel = ({ onBack, onOpenAnalytics }: MosqueAdminPanelPr
     const [pushTitle, setPushTitle] = useState('');
     const [pushBody, setPushBody] = useState('');
     const [pushSending, setPushSending] = useState(false);
+
+    // Announcement state
+    const [announcements, setAnnouncements] = useState<any[]>([]);
+    const [annLoading, setAnnLoading] = useState(false);
+    const [annTitle, setAnnTitle] = useState('');
+    const [annBody, setAnnBody] = useState('');
+    const [annType, setAnnType] = useState<'general' | 'event' | 'nikah' | 'janazah'>('general');
+    const [annPosting, setAnnPosting] = useState(false);
 
     const { data: locations } = useLocations({ includePaused: true });
     const mosque = useMemo(() => locations?.find(l => l.id === locationId), [locations, locationId]);
@@ -226,6 +239,72 @@ export const MosqueAdminPanel = ({ onBack, onOpenAnalytics }: MosqueAdminPanelPr
         } catch (err: any) {
             Alert.alert('Error', err.message);
         }
+    };
+
+    // --- Announcements CRUD ---
+    const fetchAnnouncements = async () => {
+        if (!locationId) return;
+        setAnnLoading(true);
+        try {
+            const { data, error } = await supabase
+                .from('mosque_announcements')
+                .select('*')
+                .eq('location_id', locationId)
+                .order('created_at', { ascending: false })
+                .limit(20);
+            if (!error && data) setAnnouncements(data);
+        } catch (err) {
+            console.error('Failed to fetch announcements:', err);
+        } finally {
+            setAnnLoading(false);
+        }
+    };
+
+    useEffect(() => { if (isLoggedIn && locationId) fetchAnnouncements(); }, [isLoggedIn, locationId]);
+
+    const handlePostAnnouncement = async () => {
+        if (!locationId || !annTitle.trim() || !annBody.trim()) return;
+        setAnnPosting(true);
+        try {
+            const { error } = await supabase
+                .from('mosque_announcements')
+                .insert({
+                    location_id: locationId,
+                    title: annTitle.trim(),
+                    body: annBody.trim(),
+                    type: annType,
+                });
+            if (error) throw error;
+            Alert.alert('✅ Posted!', 'Announcement posted successfully. Users following this mosque will be notified.');
+            setAnnTitle('');
+            setAnnBody('');
+            setAnnType('general');
+            fetchAnnouncements();
+        } catch (err: any) {
+            Alert.alert('Error', err.message || 'Failed to post announcement');
+        } finally {
+            setAnnPosting(false);
+        }
+    };
+
+    const handleDeleteAnnouncement = async (annId: string) => {
+        Alert.alert('Delete Announcement', 'Are you sure you want to delete this announcement?', [
+            { text: 'Cancel', style: 'cancel' },
+            {
+                text: 'Delete', style: 'destructive', onPress: async () => {
+                    try {
+                        const { error } = await supabase
+                            .from('mosque_announcements')
+                            .delete()
+                            .eq('id', annId);
+                        if (error) throw error;
+                        fetchAnnouncements();
+                    } catch (err: any) {
+                        Alert.alert('Error', err.message || 'Failed to delete');
+                    }
+                }
+            },
+        ]);
     };
 
     // LOGIN SCREEN
@@ -390,6 +469,95 @@ export const MosqueAdminPanel = ({ onBack, onOpenAnalytics }: MosqueAdminPanelPr
                     {locationId && (
                         <MosqueImagesAdmin locationId={locationId} colors={colors} />
                     )}
+                </CollapsibleSection>
+
+                {/* Announcements Section */}
+                <CollapsibleSection
+                    title="📢 Announcements"
+                    expanded={expandedSection === 'announcements'}
+                    onToggle={() => setExpandedSection(expandedSection === 'announcements' ? null : 'announcements')}
+                    colors={colors}
+                >
+                    {/* Post New Announcement */}
+                    <View style={{ gap: 10, marginBottom: 16 }}>
+                        <Text style={{ fontSize: 14, fontWeight: '700', color: colors.text }}>Post New Announcement</Text>
+                        <TextInput
+                            style={[styles.input, { backgroundColor: colors.inputBg, color: colors.inputText, borderColor: colors.inputBorder }]}
+                            placeholder="Announcement Title"
+                            placeholderTextColor={colors.inputPlaceholder}
+                            value={annTitle}
+                            onChangeText={setAnnTitle}
+                        />
+                        <TextInput
+                            style={[styles.input, { backgroundColor: colors.inputBg, color: colors.inputText, borderColor: colors.inputBorder, height: 80, textAlignVertical: 'top' }]}
+                            placeholder="Announcement details..."
+                            placeholderTextColor={colors.inputPlaceholder}
+                            value={annBody}
+                            onChangeText={setAnnBody}
+                            multiline
+                        />
+                        {/* Type selector */}
+                        <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
+                            {(['general', 'event', 'nikah', 'janazah'] as const).map(type => (
+                                <TouchableOpacity
+                                    key={type}
+                                    onPress={() => setAnnType(type)}
+                                    style={[
+                                        styles.monthChip,
+                                        annType === type && styles.monthChipActive,
+                                    ]}
+                                >
+                                    <Text style={[
+                                        styles.monthChipText,
+                                        annType === type && styles.monthChipTextActive,
+                                    ]}>
+                                        {type === 'general' ? '📋 General' : type === 'event' ? '🎉 Event' : type === 'nikah' ? '💍 Nikah' : '🕊️ Janazah'}
+                                    </Text>
+                                </TouchableOpacity>
+                            ))}
+                        </View>
+                        <TouchableOpacity
+                            style={[styles.loginBtn, { opacity: annPosting || !annTitle || !annBody ? 0.5 : 1, marginTop: 0 }]}
+                            disabled={annPosting || !annTitle.trim() || !annBody.trim()}
+                            onPress={handlePostAnnouncement}
+                        >
+                            <Text style={styles.loginBtnText}>{annPosting ? 'Posting...' : '📢 Post Announcement'}</Text>
+                        </TouchableOpacity>
+                    </View>
+
+                    {/* Existing Announcements */}
+                    {annLoading && <ActivityIndicator color={colors.primary} style={{ marginVertical: 16 }} />}
+                    {!annLoading && announcements.length === 0 && (
+                        <View style={{ alignItems: 'center', paddingVertical: 20 }}>
+                            <Text style={{ fontSize: 24, marginBottom: 8 }}>📭</Text>
+                            <Text style={{ color: colors.textMuted, fontSize: 13 }}>No announcements posted yet</Text>
+                        </View>
+                    )}
+                    {announcements.map(ann => (
+                        <View key={ann.id} style={{ backgroundColor: colors.background, borderRadius: 12, padding: 14, marginBottom: 8 }}>
+                            <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start' }}>
+                                <View style={{ flex: 1, marginRight: 8 }}>
+                                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 4 }}>
+                                        <Text style={{ fontSize: 12, fontWeight: '600', color: colors.primary }}>
+                                            {ann.type === 'event' ? '🎉' : ann.type === 'nikah' ? '💍' : ann.type === 'janazah' ? '🕊️' : '📋'}
+                                            {' '}{(ann.type || 'general').charAt(0).toUpperCase() + (ann.type || 'general').slice(1)}
+                                        </Text>
+                                    </View>
+                                    <Text style={{ fontSize: 15, fontWeight: '700', color: colors.text, marginBottom: 2 }}>{ann.title}</Text>
+                                    <Text style={{ fontSize: 13, color: colors.textMuted, lineHeight: 18 }}>{ann.body}</Text>
+                                    <Text style={{ fontSize: 11, color: colors.textMuted, marginTop: 4 }}>
+                                        {new Date(ann.created_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric', hour: '2-digit', minute: '2-digit' })}
+                                    </Text>
+                                </View>
+                                <TouchableOpacity
+                                    onPress={() => handleDeleteAnnouncement(ann.id)}
+                                    style={{ padding: 6, backgroundColor: '#fee2e2', borderRadius: 8 }}
+                                >
+                                    <Text style={{ fontSize: 12 }}>🗑️</Text>
+                                </TouchableOpacity>
+                            </View>
+                        </View>
+                    ))}
                 </CollapsibleSection>
 
                 {/* Amenities & Filters */}
@@ -959,64 +1127,147 @@ const MosqueImagesAdmin = ({ locationId, colors }: { locationId: string, colors:
         ]);
     };
 
-    const pickAndUploadImage = async () => {
-        if (images.length >= 7) {
+    const uploadAssets = async (assets: ImagePicker.ImagePickerAsset[]) => {
+        setUploading(true);
+        let successCount = 0;
+        let failCount = 0;
+
+        for (let i = 0; i < assets.length; i++) {
+            const asset = assets[i];
+            try {
+                let base64Data: string | undefined;
+
+                // Try ImageManipulator first for compression
+                try {
+                    const manipResult = await ImageManipulator.manipulateAsync(
+                        asset.uri,
+                        [{ resize: { width: 1024 } }],
+                        { compress: 0.6, format: ImageManipulator.SaveFormat.JPEG, base64: true }
+                    );
+                    base64Data = manipResult.base64 || undefined;
+                } catch (manipErr) {
+                    console.warn('ImageManipulator failed, trying FileSystem fallback', manipErr);
+                }
+
+                // Fallback: read file directly as base64 via expo-file-system
+                if (!base64Data) {
+                    try {
+                        const FileSystem = require('expo-file-system');
+                        const fileResult = await FileSystem.readAsStringAsync(asset.uri, {
+                            encoding: FileSystem.EncodingType.Base64,
+                        });
+                        base64Data = fileResult;
+                    } catch (fsErr) {
+                        console.error('FileSystem fallback also failed', fsErr);
+                        throw new Error('Could not read image data. Please try a different image.');
+                    }
+                }
+
+                // Convert base64 to arraybuffer for supabase upload
+                if (!base64Data) {
+                    throw new Error('No image data available to upload.');
+                }
+                const buffer = decode(base64Data);
+                const fileName = `${Date.now()}_${i}.jpg`;
+                const filePath = `${locationId}/${fileName}`;
+
+                const { error } = await supabase.storage
+                    .from('mosque-images')
+                    .upload(filePath, buffer, {
+                        contentType: 'image/jpeg',
+                        upsert: true
+                    });
+
+                if (error) throw error;
+                successCount++;
+            } catch (err: any) {
+                console.error(`Image Upload Error (${i + 1}/${assets.length})`, err);
+                failCount++;
+            }
+        }
+
+        setUploading(false);
+        fetchImages();
+
+        if (failCount === 0) {
+            Alert.alert('✅ Success', `${successCount} image${successCount > 1 ? 's' : ''} uploaded successfully!`);
+        } else if (successCount > 0) {
+            Alert.alert('⚠️ Partial Upload', `${successCount} uploaded, ${failCount} failed. Please retry the failed ones.`);
+        } else {
+            Alert.alert('❌ Error', 'Failed to upload images. Please check your connection and try again.');
+        }
+    };
+
+    const pickSingleImage = async () => {
+        const remaining = 7 - images.length;
+        if (remaining <= 0) {
             Alert.alert('Limit Reached', 'You can only upload a maximum of 7 images per mosque.');
             return;
         }
 
         const permissionResult = await ImagePicker.requestMediaLibraryPermissionsAsync();
-        if (permissionResult.granted === false) {
+        if (!permissionResult.granted) {
             Alert.alert('Permission required', 'Please allow access to your photo library to upload images.');
             return;
         }
 
         const pickerResult = await ImagePicker.launchImageLibraryAsync({
             mediaTypes: ImagePicker.MediaTypeOptions.Images,
+            allowsMultipleSelection: false,
             allowsEditing: true,
-            quality: 1, // original quality before compression step
+            quality: 0.8,
         });
 
         if (pickerResult.canceled || !pickerResult.assets || pickerResult.assets.length === 0) return;
+        await uploadAssets(pickerResult.assets.slice(0, 1));
+    };
 
-        setUploading(true);
-        try {
-            const asset = pickerResult.assets[0];
-
-            // Compress the image. Max width 1024 to keep size small (~100KB hopefully)
-            // base64: true is required to get the binary data easily on mobile without filesystem reads
-            const manipResult = await ImageManipulator.manipulateAsync(
-                asset.uri,
-                [{ resize: { width: 1024 } }],
-                { compress: 0.6, format: ImageManipulator.SaveFormat.JPEG, base64: true }
-            );
-
-            if (!manipResult.base64) {
-                throw new Error('Failed to compress image fully.');
-            }
-
-            // Convert base64 to arraybuffer for supabase upload
-            const buffer = decode(manipResult.base64);
-            const fileName = `${Date.now()}.jpg`;
-            const filePath = `${locationId}/${fileName}`;
-
-            const { error } = await supabase.storage
-                .from('mosque-images')
-                .upload(filePath, buffer, {
-                    contentType: 'image/jpeg',
-                    upsert: true
-                });
-
-            if (error) throw error;
-
-            Alert.alert('Success', 'Image uploaded successfully!');
-            fetchImages();
-        } catch (err: any) {
-            console.error('Image Upload Error', err);
-            Alert.alert('Error', 'Failed to upload image. Please try again.');
-        } finally {
-            setUploading(false);
+    const pickMultipleImages = async () => {
+        const remaining = 7 - images.length;
+        if (remaining <= 0) {
+            Alert.alert('Limit Reached', 'You can only upload a maximum of 7 images per mosque.');
+            return;
         }
+
+        const permissionResult = await ImagePicker.requestMediaLibraryPermissionsAsync();
+        if (!permissionResult.granted) {
+            Alert.alert('Permission required', 'Please allow access to your photo library to upload images.');
+            return;
+        }
+
+        const pickerResult = await ImagePicker.launchImageLibraryAsync({
+            mediaTypes: ImagePicker.MediaTypeOptions.Images,
+            allowsMultipleSelection: true,
+            selectionLimit: remaining,
+            quality: 0.8,
+        });
+
+        if (pickerResult.canceled || !pickerResult.assets || pickerResult.assets.length === 0) return;
+        await uploadAssets(pickerResult.assets.slice(0, remaining));
+    };
+
+    const pickAndUploadImage = () => {
+        const remaining = 7 - images.length;
+        if (remaining <= 0) {
+            Alert.alert('Limit Reached', 'You can only upload a maximum of 7 images per mosque.');
+            return;
+        }
+
+        Alert.alert(
+            '📷 Upload Photos',
+            `You can add ${remaining} more image${remaining > 1 ? 's' : ''}.`,
+            [
+                { text: 'Cancel', style: 'cancel' },
+                {
+                    text: '📷 Pick One Image',
+                    onPress: pickSingleImage,
+                },
+                ...(remaining > 1 ? [{
+                    text: `📸 Select Multiple (up to ${remaining})`,
+                    onPress: pickMultipleImages,
+                }] : []),
+            ]
+        );
     };
 
     return (
