@@ -9,7 +9,7 @@ import * as Linking from 'expo-linking';
 import * as Notifications from 'expo-notifications';
 
 import { registerBackgroundSync } from './src/native/backgroundSync';
-import { requestNotificationPermission } from './src/native/notifications';
+import { requestNotificationPermission, stopTonePreview } from './src/native/notifications';
 import { registerPushToken } from './src/native/pushService';
 import { checkAndPromptDndAccess } from './src/native/dndService';
 import { prefetchMonthlyPrayerTimes } from './src/utils/offlineCache';
@@ -60,6 +60,18 @@ export type RootStackParamList = {
 
 const Tab = createBottomTabNavigator();
 const Stack = createNativeStackNavigator<RootStackParamList>();
+
+// Module-level ref for active foreground azaan/iqamah sound
+let _activeForegroundSound: any = null;
+
+export function stopActiveForegroundSound() {
+  if (_activeForegroundSound) {
+    try { _activeForegroundSound.stopAsync(); _activeForegroundSound.unloadAsync(); } catch { }
+    _activeForegroundSound = null;
+  }
+  // Also stop any preview sound
+  stopTonePreview().catch(() => { });
+}
 
 const TabNavigator = () => {
   const { t } = useLanguage();
@@ -271,10 +283,14 @@ const MainApp = () => {
     checkNotifPermission();
 
     // Check when app returns to foreground (also re-check DND)
+    // Also stop any playing foreground sound when app goes to background (power button pressed)
     const sub = AppState.addEventListener('change', (state) => {
       if (state === 'active') {
         checkNotifPermission();
         checkAndPromptDndAccess().catch(console.error);
+      } else if (state === 'background' || state === 'inactive') {
+        // Stop any foreground azaan/iqamah sound when user presses power button or switches away
+        stopActiveForegroundSound();
       }
     });
 
@@ -323,14 +339,17 @@ const MainApp = () => {
             }
 
             if (sound) {
+              _activeForegroundSound = sound;
               await sound.playAsync();
               sound.setOnPlaybackStatusUpdate((status: any) => {
                 if (status.didJustFinish) {
                   sound.unloadAsync().catch(() => { });
+                  if (_activeForegroundSound === sound) _activeForegroundSound = null;
                 }
               });
               setTimeout(async () => {
                 try { await sound.stopAsync(); await sound.unloadAsync(); } catch { }
+                if (_activeForegroundSound === sound) _activeForegroundSound = null;
               }, 30000);
             }
           } catch (err) {

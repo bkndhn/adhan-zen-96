@@ -272,7 +272,6 @@ export const MosqueAdminPanel = ({ onBack, onOpenAnalytics }: MosqueAdminPanelPr
                     location_id: locationId,
                     title: annTitle.trim(),
                     body: annBody.trim(),
-                    type: annType,
                 });
             if (error) throw error;
             Alert.alert('✅ Posted!', 'Announcement posted successfully. Users following this mosque will be notified.');
@@ -1131,6 +1130,7 @@ const MosqueImagesAdmin = ({ locationId, colors }: { locationId: string, colors:
         setUploading(true);
         let successCount = 0;
         let failCount = 0;
+        let lastError = '';
 
         for (let i = 0; i < assets.length; i++) {
             const asset = assets[i];
@@ -1167,7 +1167,15 @@ const MosqueImagesAdmin = ({ locationId, colors }: { locationId: string, colors:
                 if (!base64Data) {
                     throw new Error('No image data available to upload.');
                 }
-                const buffer = decode(base64Data);
+
+                let buffer: ArrayBuffer;
+                try {
+                    buffer = decode(base64Data);
+                } catch (decodeErr: any) {
+                    console.error('base64 decode failed', decodeErr);
+                    throw new Error(`Base64 decode error: ${decodeErr.message || 'Unknown'}`);
+                }
+
                 const fileName = `${Date.now()}_${i}.jpg`;
                 const filePath = `${locationId}/${fileName}`;
 
@@ -1181,7 +1189,9 @@ const MosqueImagesAdmin = ({ locationId, colors }: { locationId: string, colors:
                 if (error) throw error;
                 successCount++;
             } catch (err: any) {
-                console.error(`Image Upload Error (${i + 1}/${assets.length})`, err);
+                const errMsg = err?.message || err?.error || JSON.stringify(err);
+                console.error(`Image Upload Error (${i + 1}/${assets.length}):`, errMsg);
+                lastError = errMsg;
                 failCount++;
             }
         }
@@ -1192,9 +1202,9 @@ const MosqueImagesAdmin = ({ locationId, colors }: { locationId: string, colors:
         if (failCount === 0) {
             Alert.alert('✅ Success', `${successCount} image${successCount > 1 ? 's' : ''} uploaded successfully!`);
         } else if (successCount > 0) {
-            Alert.alert('⚠️ Partial Upload', `${successCount} uploaded, ${failCount} failed. Please retry the failed ones.`);
+            Alert.alert('⚠️ Partial Upload', `${successCount} uploaded, ${failCount} failed.\n\nError: ${lastError}`);
         } else {
-            Alert.alert('❌ Error', 'Failed to upload images. Please check your connection and try again.');
+            Alert.alert('❌ Upload Failed', `Could not upload images.\n\nError: ${lastError}\n\nPlease ensure the mosque-images storage bucket exists and allows uploads.`);
         }
     };
 

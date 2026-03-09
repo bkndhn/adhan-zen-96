@@ -310,32 +310,28 @@ export const usePrayerTimes = (locationId?: string, selectedDate?: Date, hijriMo
         return null;
     }, [prayerTimes, minuteTick]);
 
-    // nextPrayer: first prayer whose iqamah hasn't passed yet (and isn't "current")
+    // nextPrayer: first prayer whose ADHAN hasn't passed yet
     const nextPrayer = useMemo(() => {
         if (prayerTimes.length === 0) return null;
         const now = new Date();
         const currentTime = now.getHours() * 60 + now.getMinutes();
 
         for (const prayer of prayerTimes) {
-            const [ih, im] = prayer.iqamah.split(':').map(Number);
-            const iqamahMin = ih * 60 + im;
-            // The prayer is "next" if its iqamah is still in the future
-            if (iqamahMin > currentTime) {
-                // If this prayer is the current one (adhan passed, iqamah pending), skip to next
-                if (currentPrayer && currentPrayer.type === prayer.type) continue;
+            const [ah, am] = prayer.adhan.split(':').map(Number);
+            const adhanMin = ah * 60 + am;
+            // The prayer is "next" if its adhan is still in the future
+            if (adhanMin > currentTime) {
                 return prayer;
             }
         }
         return prayerTimes[0] || null; // Wrap to first prayer (tomorrow)
-    }, [prayerTimes, currentPrayer, minuteTick]);
+    }, [prayerTimes, minuteTick]);
 
     const timeUntilNext = useMemo(() => {
-        // Show countdown to current prayer's iqamah if there's a current prayer,
-        // otherwise show countdown to next prayer's adhan
-        const target = currentPrayer || nextPrayer;
-        if (!target) return null;
+        // Always show countdown to next prayer's ADHAN time
+        if (!nextPrayer) return null;
         const now = new Date();
-        const timeStr = currentPrayer ? target.iqamah.split(':') : target.adhan.split(':');
+        const timeStr = nextPrayer.adhan.split(':');
         const hours = parseInt(timeStr[0], 10);
         const minutes = parseInt(timeStr[1], 10);
 
@@ -348,7 +344,7 @@ export const usePrayerTimes = (locationId?: string, selectedDate?: Date, hijriMo
         const minutesLeft = Math.floor((diff % (1000 * 60 * 60)) / (1000 * 60));
 
         return hoursLeft > 0 ? `${hoursLeft}h ${minutesLeft}m` : `${minutesLeft}m`;
-    }, [currentPrayer, nextPrayer, minuteTick]);
+    }, [nextPrayer, minuteTick]);
 
     const toggleSahar = async () => {
         const newState = !showSahar;
