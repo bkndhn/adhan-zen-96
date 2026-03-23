@@ -1,6 +1,9 @@
 import * as Notifications from 'expo-notifications';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { Platform } from 'react-native';
+import { supabase } from '../integrations/supabase/client';
+import { NativeModules, Platform } from 'react-native';
+
+const { DndModule } = NativeModules;
 import { scheduleDndForPrayer, cancelAllDndAlarms } from './dndService';
 
 const NOTIF_ENABLED_KEY = 'adhan_notifications_enabled';
@@ -282,13 +285,13 @@ async function getMosqueName(): Promise<string> {
 }
 
 /**
- * Helper: build a Date object for a given hour:minute today or tomorrow.
+ * Helper: build a Date object for a given hour:minute today + offsetDays.
  */
-function buildTriggerDate(hour: number, minute: number, forTomorrow: boolean = false): Date {
+function buildTriggerDate(hour: number, minute: number, offsetDays: number = 0): Date {
     const now = new Date();
     const d = new Date(now.getFullYear(), now.getMonth(), now.getDate(), hour, minute, 0, 0);
-    if (forTomorrow) {
-        d.setDate(d.getDate() + 1);
+    if (offsetDays > 0) {
+        d.setDate(d.getDate() + offsetDays);
     }
     return d;
 }
@@ -352,6 +355,17 @@ export async function schedulePrayerNotifications(
     const mosqueNameDisplay = mosqueName || await getMosqueName();
     const tonePrefs = await getTonePreferences();
 
+    // Kick off the "Unlimited Days" native alarm. This tells Android to wake
+    // the app natively exactly 1:00 AM tomorrow to compute the *next* 5 days.
+    if (Platform.OS === 'android' && DndModule?.registerDailySyncAlarm) {
+        try {
+            await DndModule.registerDailySyncAlarm();
+            console.log('🔄 Registered Native Daily Sync Alarm for tomorrow at 1:00 AM');
+        } catch (e) {
+            console.warn('Failed to register native daily sync alarm', e);
+        }
+    }
+
     let scheduledCount = 0;
     const now = new Date();
 
@@ -366,13 +380,13 @@ export async function schedulePrayerNotifications(
         const [hours, minutes] = prayer.adhan.split(':').map(Number);
         if (isNaN(hours) || isNaN(minutes)) continue;
 
-        // Schedule for today AND tomorrow
-        for (const forTomorrow of [false, true]) {
-            const daySuffix = forTomorrow ? '-tmrw' : '-today';
+        // Schedule for today plus the next 4 days (5 days total)
+        for (let offsetDays = 0; offsetDays <= 4; offsetDays++) {
+            const daySuffix = offsetDays === 0 ? '-today' : `-day${offsetDays}`;
 
             // 1. Adhan Alert — at exact adhan time
             try {
-                const triggerDate = buildTriggerDate(hours, minutes, forTomorrow);
+                const triggerDate = buildTriggerDate(hours, minutes, offsetDays);
                 const isFriday = triggerDate.getDay() === 5;
 
                 // Skip Zuhr on Fridays, and skip Jummah on non-Fridays
@@ -434,7 +448,7 @@ export async function schedulePrayerNotifications(
                 if (!isNaN(iqH) && !isNaN(iqM)) {
                     const reminder = subtractMinutes(iqH, iqM, 5);
                     try {
-                        const triggerDate = buildTriggerDate(reminder.hour, reminder.minute, forTomorrow);
+                        const triggerDate = buildTriggerDate(reminder.hour, reminder.minute, offsetDays);
 
                         if (triggerDate.getTime() <= now.getTime()) {
                             // Skip only this specific iqamah, don't skip DND scheduling
@@ -484,38 +498,28 @@ export async function schedulePrayerNotifications(
             }
         }
 
-        // Schedule DND via NATIVE AlarmManager (outside the today/tomorrow loop)
+        // Schedule DND via NATIVE AlarmManager (outside the 5-day notification loop)
         if (prayer.iqamah) {
             const [dndIqH, dndIqM] = prayer.iqamah.split(':').map(Number);
             if (!isNaN(dndIqH) && !isNaN(dndIqM)) {
+                // Schedule DND for 5 days
+                for (let offsetDays = 0; offsetDays <= 4; offsetDays++) {
+                    const targetDate = new Date();
+                    targetDate.setDate(targetDate.getDate() + offsetDays);
+                    const isFriday = targetDate.getDay() === 5;
+                    const skipDay = (prayer.type === 'dhuhr' && isFriday) || (prayer.type === 'jummah' && !isFriday);
 
-                // Check if today is valid for this prayer
-                const today = new Date();
-                const todayIsFriday = today.getDay() === 5;
-                const skipToday = (prayer.type === 'dhuhr' && todayIsFriday) || (prayer.type === 'jummah' && !todayIsFriday);
-
-                if (!skipToday) {
-                    scheduleDndForPrayer(dndIqH, dndIqM, prayer.type, false).catch(err => {
-                        console.error(`Failed to schedule DND for ${prayer.name} today:`, err);
-                    });
-                }
-
-                // Check if tomorrow is valid for this prayer
-                const tomorrow = new Date();
-                tomorrow.setDate(tomorrow.getDate() + 1);
-                const tomorrowIsFriday = tomorrow.getDay() === 5;
-                const skipTomorrow = (prayer.type === 'dhuhr' && tomorrowIsFriday) || (prayer.type === 'jummah' && !tomorrowIsFriday);
-
-                if (!skipTomorrow) {
-                    scheduleDndForPrayer(dndIqH, dndIqM, prayer.type, true).catch(err => {
-                        console.error(`Failed to schedule DND for ${prayer.name} tomorrow:`, err);
-                    });
+                    if (!skipDay) {
+                        scheduleDndForPrayer(dndIqH, dndIqM, prayer.type, offsetDays).catch(err => {
+                            console.error(`Failed to schedule DND for ${prayer.name} day+${offsetDays}:`, err);
+                        });
+                    }
                 }
             }
         }
     }
 
-    console.log(`⏰ Scheduled ${scheduledCount} notifications (today & tomorrow)`);
+    console.log(`⏰ Scheduled ${scheduledCount} notifications (5 days ahead)`);
     return scheduledCount;
 }
 

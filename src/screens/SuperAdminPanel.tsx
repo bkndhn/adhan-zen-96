@@ -84,7 +84,7 @@ export const SuperAdminPanel = ({ onBack }: SuperAdminPanelProps) => {
             const res = await fetch(`${SUPABASE_URL}/functions/v1/mosque-admin`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ action: 'super_verify', super_password: superPassword }),
+                body: JSON.stringify({ action: 'super_admin_login', password: superPassword }),
             });
             const data = await res.json();
             if (!res.ok) throw new Error(data.error);

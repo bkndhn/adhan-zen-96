@@ -225,7 +225,7 @@ export async function scheduleDndForPrayer(
     iqamahHour: number,
     iqamahMinute: number,
     prayerType: string,
-    forTomorrow: boolean = false
+    offsetDays: number = 0
 ): Promise<void> {
     // Read DND settings
     const dndEnabledStr = await AsyncStorage.getItem('dndEnabled');
@@ -266,7 +266,7 @@ export async function scheduleDndForPrayer(
         now.getFullYear(), now.getMonth(), now.getDate(),
         iqamahHour, iqamahMinute, 0, 0
     );
-    if (forTomorrow) activateDate.setDate(activateDate.getDate() + 1);
+    if (offsetDays > 0) activateDate.setDate(activateDate.getDate() + offsetDays);
     activateDate.setMinutes(activateDate.getMinutes() - dndBefore);
 
     // Calculate deactivation time: dndAfter minutes after iqamah
@@ -274,12 +274,13 @@ export async function scheduleDndForPrayer(
         now.getFullYear(), now.getMonth(), now.getDate(),
         iqamahHour, iqamahMinute, 0, 0
     );
-    if (forTomorrow) deactivateDate.setDate(deactivateDate.getDate() + 1);
+    if (offsetDays > 0) deactivateDate.setDate(deactivateDate.getDate() + offsetDays);
     deactivateDate.setMinutes(deactivateDate.getMinutes() + dndAfter);
 
     // Get prayer index for unique PendingIntent request codes
+    // We add (offsetDays * 7) to shift the index block by 7 slots per day
     const baseIndex = PRAYER_INDEX_MAP[prayerType] ?? 6;
-    const prayerIndex = forTomorrow ? baseIndex + 7 : baseIndex;
+    const prayerIndex = baseIndex + (offsetDays * 7);
 
     const activateMs = activateDate.getTime();
     const deactivateMs = deactivateDate.getTime();
@@ -295,7 +296,7 @@ export async function scheduleDndForPrayer(
     // Schedule via native AlarmManager
     const result = await scheduleDndAlarmNative(activateMs, deactivateMs, prayerIndex);
     if (result) {
-        console.log(`🔇 DND alarm scheduled for ${prayerType} (${forTomorrow ? 'tomorrow' : 'today'}): activate at ${activateDate.toLocaleTimeString()}, deactivate at ${deactivateDate.toLocaleTimeString()}`);
+        console.log(`🔇 DND alarm scheduled for ${prayerType} (day+${offsetDays}): activate at ${activateDate.toLocaleTimeString()}, deactivate at ${deactivateDate.toLocaleTimeString()}`);
     }
 }
 

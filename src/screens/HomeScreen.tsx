@@ -43,7 +43,8 @@ export const HomeScreen = ({ selectedLocationId, onLocationSelect }: HomeScreenP
     const { colors, isDark } = useTheme();
     const { data: hijriDate } = useHijriDate();
     const {
-        prayerTimes, notificationPrayers, extraPrayers, currentPrayer, nextPrayer, timeUntilNext, forbiddenTimes,
+        prayerTimes, jummahTime, notificationPrayers, extraPrayers, currentPrayer, nextPrayer, timeUntilNext, forbiddenTimes,
+        prayerTimesData,
         isRamadan, ramadanEntries,
         showSahar, toggleSahar, saharTime,
         isLoading, refetch
@@ -169,15 +170,76 @@ export const HomeScreen = ({ selectedLocationId, onLocationSelect }: HomeScreenP
         scheduleNotifs();
     }, [notificationPrayers, mosqueName, isRamadan]);
 
-    // Update Widget data when next prayer or Ramadan status changes
+    // Midnight day-change detection: detect when the calendar date rolls over
+    // and force a refetch + reschedule so notifications/DND stay fresh
+    const lastKnownDateRef = useRef(new Date().toDateString());
+    useEffect(() => {
+        const checkDayChange = () => {
+            const currentDate = new Date().toDateString();
+            if (currentDate !== lastKnownDateRef.current) {
+                console.log(`🌅 HomeScreen: Day changed (${lastKnownDateRef.current} → ${currentDate}), triggering refetch`);
+                lastKnownDateRef.current = currentDate;
+                refetch();
+            }
+        };
+        // Check every 30 seconds
+        const dayCheckInterval = setInterval(checkDayChange, 30_000);
+        return () => clearInterval(dayCheckInterval);
+    }, [refetch]);
+
+    // Periodic auto-reschedule safety net: every 6 hours, force reschedule
+    // even if nothing else changed, to guarantee fresh DATE triggers
+    const lastRescheduleRef = useRef(Date.now());
+    useEffect(() => {
+        if (notificationPrayers.length === 0 || !mosqueName) return;
+        const SIX_HOURS = 6 * 60 * 60 * 1000;
+        const interval = setInterval(async () => {
+            if (Date.now() - lastRescheduleRef.current >= SIX_HOURS) {
+                const enabled = await isNotificationsEnabled();
+                if (enabled) {
+                    await schedulePrayerNotifications(notificationPrayers, mosqueName);
+                    console.log('⏰ Periodic 6h auto-reschedule of notifications + DND');
+                }
+                lastRescheduleRef.current = Date.now();
+            }
+        }, 10 * 60 * 1000); // Check every 10 minutes
+        return () => clearInterval(interval);
+    }, [notificationPrayers, mosqueName]);
+
+    // Update Widget data when prayer data or Ramadan status changes
     useEffect(() => {
         const updateWidgetData = async () => {
-            if (nextPrayer) {
-                await AsyncStorage.setItem('widgetNextPrayer', JSON.stringify({
-                    name: getTranslatedName(nextPrayer),
-                    time: formatTime12h(nextPrayer.adhan)
-                }));
-            }
+            // Build comprehensive widget data
+            const widgetPrayers = prayerTimes.map((p) => ({
+                name: getTranslatedName(p),
+                azaan: formatTime12h(p.adhan),
+                iqamath: formatTime12h(p.iqamah),
+            }));
+
+            const widgetJummah = jummahTime ? {
+                name: t('jummah') || 'Jummah',
+                azaan: formatTime12h(jummahTime.adhan),
+                iqamath: formatTime12h(jummahTime.iqamah),
+            } : null;
+
+            // Find sahar_end and iftaar from ramadanEntries
+            const saharEntry = ramadanEntries.find(e => e.type === 'sahar_end');
+            const iftarEntry = ramadanEntries.find(e => e.type === 'iftar');
+
+            const now = new Date();
+            const updatedAt = `${now.getDate()} ${now.toLocaleString('en-US', { month: 'short' })} ${now.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hour12: false })}`;
+
+            const widgetData = {
+                prayers: widgetPrayers,
+                jummah: widgetJummah,
+                sunRise: formatTime12h(prayerTimesData?.sun_rise),
+                sunSet: formatTime12h(prayerTimesData?.sun_set),
+                saharEnd: saharEntry ? formatTime12h(saharEntry.adhan) : null,
+                iftaar: iftarEntry ? formatTime12h(iftarEntry.adhan) : null,
+                updatedAt,
+            };
+
+            await AsyncStorage.setItem('widgetAllPrayerData', JSON.stringify(widgetData));
             await AsyncStorage.setItem('widgetIsRamadan', String(isRamadan));
 
             // Re-trigger widget update if native plugin installed
@@ -188,7 +250,7 @@ export const HomeScreen = ({ selectedLocationId, onLocationSelect }: HomeScreenP
             }
         };
         updateWidgetData();
-    }, [nextPrayer?.type, nextPrayer?.adhan, isRamadan, t]);
+    }, [prayerTimes, jummahTime, ramadanEntries, prayerTimesData, isRamadan, t]);
 
     const handleMosqueSelect = async (locationId: string, name: string) => {
         onLocationSelect?.(locationId); setMosqueName(name);

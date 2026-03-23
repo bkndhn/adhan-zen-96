@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo, useRef } from 'react';
+import { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { supabase } from '../integrations/supabase/client';
 import { getPrayerDataFromCache, setPrayerDataInCache } from '../utils/prayerCache';
@@ -13,10 +13,21 @@ export const usePrayerTimes = (locationId?: string, selectedDate?: Date, hijriMo
     const [allPrayerTimes, setAllPrayerTimes] = useState<any[]>([]); // New state for full yearly schedule
     const [isLoading, setIsLoading] = useState(true);
     const [minuteTick, setMinuteTick] = useState(0);
+    const [dayTick, setDayTick] = useState(0);
+    const lastDateRef = useRef(new Date().toDateString());
 
-    // Tick every 60 seconds so currentPrayer / nextPrayer / timeUntilNext stay live
+    // Tick every 30 seconds so currentPrayer / nextPrayer / timeUntilNext stay live
+    // Also detect midnight day change to force prayer data refresh
     useEffect(() => {
-        const id = setInterval(() => setMinuteTick(t => t + 1), 60_000);
+        const id = setInterval(() => {
+            setMinuteTick(t => t + 1);
+            const currentDate = new Date().toDateString();
+            if (currentDate !== lastDateRef.current) {
+                console.log(`📅 Day changed: ${lastDateRef.current} → ${currentDate}, refreshing prayer data`);
+                lastDateRef.current = currentDate;
+                setDayTick(d => d + 1);
+            }
+        }, 30_000);
         return () => clearInterval(id);
     }, []);
 
@@ -127,7 +138,7 @@ export const usePrayerTimes = (locationId?: string, selectedDate?: Date, hijriMo
         };
 
         fetchPrayerTimes();
-    }, [locationId, targetDate.toISOString().split('T')[0]]);
+    }, [locationId, targetDate.toISOString().split('T')[0], dayTick]);
 
     // Main 5 daily prayers (always returned)
     const prayerTimes: Prayer[] = useMemo(() => {

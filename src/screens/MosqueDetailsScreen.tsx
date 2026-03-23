@@ -23,6 +23,87 @@ interface MosqueDetailsScreenProps {
     onSelectForPrayer?: (locationId: string) => void;
 }
 
+/* OSM Static Map Tile Generator */
+const OSM_TILE_HEADERS = {
+    'User-Agent': 'AdhanZen/1.0 (Islamic Prayer Times App; contact@adhanzen.app)',
+    'Accept': 'image/png',
+    'Referer': 'https://adhanzen.app',
+};
+
+const TileMap = ({ latitude, longitude, zoom = 15 }: { latitude: number, longitude: number, zoom?: number }) => {
+    const lonDeg = longitude;
+    const latRad = latitude * Math.PI / 180;
+    const n = Math.pow(2, zoom);
+    
+    // Exact tile index (floating point)
+    const exactX = (lonDeg + 180) / 360 * n;
+    const exactY = (1 - Math.log(Math.tan(latRad) + 1 / Math.cos(latRad)) / Math.PI) / 2 * n;
+    
+    // integer tile indices
+    const x = Math.floor(exactX);
+    const y = Math.floor(exactY);
+
+    // Pixel offset from the top-left of the center tile
+    const offsetX = (exactX - x) * 256;
+    const offsetY = (exactY - y) * 256;
+
+    const [tileErrors, setTileErrors] = useState<Record<string, boolean>>({});
+
+    const getTileSource = (tileX: number, tileY: number) => ({
+        uri: `https://tile.openstreetmap.org/${zoom}/${tileX}/${tileY}.png`,
+        headers: OSM_TILE_HEADERS,
+    });
+
+    return (
+        <View style={{ width: '100%', height: 200, backgroundColor: '#e5e7eb', overflow: 'hidden', alignItems: 'center', justifyContent: 'center' }}>
+            {/* The 3x3 grid container shifted to exact center */}
+            <View style={{
+                position: 'absolute',
+                width: 256 * 3,
+                height: 256 * 3,
+                flexDirection: 'row',
+                flexWrap: 'wrap',
+                transform: [
+                    { translateX: -offsetX + 128 }, 
+                    { translateY: -offsetY + 128 }
+                ]
+            }}>
+                {[-1, 0, 1].map(dy => 
+                    [-1, 0, 1].map(dx => {
+                        const key = `${dx}-${dy}`;
+                        if (tileErrors[key]) {
+                            return (
+                                <View key={key} style={{ width: 256, height: 256, backgroundColor: '#d1fae5', alignItems: 'center', justifyContent: 'center' }}>
+                                    <Text style={{ fontSize: 24, opacity: 0.3 }}>🗺️</Text>
+                                </View>
+                            );
+                        }
+                        return (
+                            <Image
+                                key={key}
+                                source={getTileSource(x + dx, y + dy)}
+                                style={{ width: 256, height: 256 }}
+                                resizeMode="cover"
+                                onError={() => setTileErrors(prev => ({ ...prev, [key]: true }))}
+                            />
+                        );
+                    })
+                )}
+            </View>
+            
+            {/* Center Pin overlay */}
+            <View style={{ elevation: 5, shadowColor: '#000', shadowOpacity: 0.3, shadowRadius: 4, shadowOffset: { width: 0, height: 2 } }}>
+                <Text style={{ fontSize: 36, marginTop: -18, textShadowColor: 'rgba(255,255,255,0.8)', textShadowRadius: 8 }}>📍</Text>
+            </View>
+            
+            {/* Attribution */}
+            <View style={{ position: 'absolute', bottom: 4, right: 4, backgroundColor: 'rgba(255,255,255,0.7)', paddingHorizontal: 4, borderRadius: 4 }}>
+                <Text style={{ fontSize: 8, color: '#4b5563' }}>© OpenStreetMap contributors</Text>
+            </View>
+        </View>
+    );
+};
+
 export const MosqueDetailsScreen = ({ locationId, onBack, onSelectForPrayer }: MosqueDetailsScreenProps) => {
     const { colors } = useTheme();
     const { t } = useLanguage();
@@ -615,11 +696,7 @@ export const MosqueDetailsScreen = ({ locationId, onBack, onSelectForPrayer }: M
                     <Text style={styles.sectionLabel}>Location & Directions</Text>
                     <View style={styles.mapCard}>
                         <TouchableOpacity activeOpacity={0.8} onPress={openDirections}>
-                            <Image
-                                source={{ uri: `https://staticmap.openstreetmap.de/staticmap.php?center=${mosque.latitude},${mosque.longitude}&zoom=15&size=600x300&markers=${mosque.latitude},${mosque.longitude},red-pushpin` }}
-                                style={styles.mapImage}
-                                resizeMode="cover"
-                            />
+                            <TileMap latitude={mosque.latitude} longitude={mosque.longitude} zoom={15} />
                         </TouchableOpacity>
                         <View style={styles.mapActionRow}>
                             <View style={{ flex: 1 }}>
