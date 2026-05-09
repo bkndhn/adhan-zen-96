@@ -43,6 +43,7 @@
       <intent-filter>
         <action android:name="com.adhanzen.DND_ACTIVATE"/>
         <action android:name="com.adhanzen.DND_DEACTIVATE"/>
+      </intent-filter>
     </receiver>
     <service android:name=".DailySyncService" android:exported="false" />
     <receiver android:name=".DailySyncReceiver" android:enabled="true" android:exported="false" />
